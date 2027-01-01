@@ -326,6 +326,25 @@ export const migrations: readonly Migration[] = [{
     `CREATE TRIGGER approved_milestone_no_delete BEFORE DELETE ON milestone WHEN EXISTS(SELECT 1 FROM rule_version r WHERE r.id=OLD.rule_version_id AND r.approval_status='APPROVED') BEGIN SELECT RAISE(ABORT,'MILESTONE_IMMUTABLE'); END`
   ],
   down:['DROP TRIGGER approved_milestone_no_update','DROP TRIGGER approved_milestone_no_delete','DROP TABLE submission_verification','DROP TABLE submission_rev','DROP TABLE submission']
+},{
+  version: 12, name: 'attendance-and-original-verification',
+  up:[
+    `CREATE TABLE attendance (
+      id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id), team_id TEXT NOT NULL,
+      roster_review_id TEXT NOT NULL REFERENCES roster_review(id), event_day INTEGER NOT NULL CHECK(event_day IN(1,2)),
+      subject_kind TEXT NOT NULL CHECK(subject_kind IN('MEMBER','SUPERVISOR')), subject_id TEXT NOT NULL,
+      revision INTEGER NOT NULL CHECK(revision>0), state TEXT NOT NULL CHECK(state IN('PRESENT','ABSENT','REVIEW_REQUIRED')),
+      check_type TEXT NOT NULL CHECK(check_type IN('IN_PERSON','MANUAL_CORRECTION')), reason_code TEXT NOT NULL,
+      actor_id TEXT NOT NULL REFERENCES user_account(id), checked_at TEXT NOT NULL,
+      FOREIGN KEY(season_id,team_id) REFERENCES team(season_id,id),
+      UNIQUE(team_id,roster_review_id,event_day,subject_kind,subject_id,revision)
+    ) STRICT`,
+    `CREATE TRIGGER attendance_member_scope BEFORE INSERT ON attendance WHEN NEW.subject_kind='MEMBER' AND NOT EXISTS(SELECT 1 FROM roster_member m WHERE m.id=NEW.subject_id AND m.season_id=NEW.season_id AND m.team_id=NEW.team_id AND m.review_id=NEW.roster_review_id) BEGIN SELECT RAISE(ABORT,'ATTENDANCE_SUBJECT_SCOPE'); END`,
+    `CREATE TRIGGER attendance_supervisor_scope BEFORE INSERT ON attendance WHEN NEW.subject_kind='SUPERVISOR' AND NOT EXISTS(SELECT 1 FROM supervisor_assignment s WHERE s.id=NEW.subject_id AND s.season_id=NEW.season_id AND s.team_id=NEW.team_id AND s.review_id=NEW.roster_review_id) BEGIN SELECT RAISE(ABORT,'ATTENDANCE_SUBJECT_SCOPE'); END`,
+    `CREATE TRIGGER attendance_no_update BEFORE UPDATE ON attendance BEGIN SELECT RAISE(ABORT,'ATTENDANCE_IMMUTABLE'); END`,
+    `CREATE TRIGGER attendance_no_delete BEFORE DELETE ON attendance BEGIN SELECT RAISE(ABORT,'ATTENDANCE_IMMUTABLE'); END`
+  ],
+  down:['DROP TABLE attendance']
 }];
 const ledger = `CREATE TABLE IF NOT EXISTS schema_migration (
   version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL
