@@ -371,6 +371,41 @@ export const migrations: readonly Migration[] = [{
     `CREATE TRIGGER inspection_no_delete BEFORE DELETE ON inspection BEGIN SELECT RAISE(ABORT,'INSPECTION_IMMUTABLE'); END`
   ],
   down:['DROP TABLE inspection','DROP TABLE inspection_assignment','ALTER TABLE submission_verification DROP COLUMN engineering_content_verified','ALTER TABLE submission_verification DROP COLUMN engineering_pages']
+},{
+  version: 14, name: 'draft-robotics-schedule',
+  up:[
+    `CREATE TABLE venue_resource (
+      id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id), type TEXT NOT NULL CHECK(type IN('FIELD','ROOM','STATION','DESK')),
+      label TEXT NOT NULL, capacity INTEGER NOT NULL CHECK(capacity>0), active INTEGER NOT NULL CHECK(active IN(0,1)), UNIQUE(season_id,id)
+    ) STRICT`,
+    `CREATE TABLE schedule_proposal (
+      id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id), rule_version_id TEXT NOT NULL,
+      seed TEXT NOT NULL, input_digest TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN('DRAFT','REVIEW_REQUIRED','APPROVED','SUPERSEDED')),
+      created_at TEXT NOT NULL, FOREIGN KEY(season_id,rule_version_id) REFERENCES rule_version(season_id,id), UNIQUE(season_id,id)
+    ) STRICT`,
+    `CREATE TABLE schedule_slot (
+      id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id), resource_id TEXT NOT NULL, proposal_id TEXT NOT NULL,
+      starts_at TEXT NOT NULL, ends_at TEXT NOT NULL CHECK(ends_at>starts_at), state TEXT NOT NULL CHECK(state IN('DRAFT','ACTIVE','CANCELED')),
+      FOREIGN KEY(season_id,resource_id) REFERENCES venue_resource(season_id,id), FOREIGN KEY(season_id,proposal_id) REFERENCES schedule_proposal(season_id,id),
+      UNIQUE(proposal_id,resource_id,starts_at), UNIQUE(season_id,id)
+    ) STRICT`,
+    `CREATE TABLE round (
+      id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id), category_id TEXT NOT NULL, schedule_slot_id TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK(kind IN('NORMAL','SUPPORT','TIE_BREAK','SKILLS')), ordinal INTEGER NOT NULL CHECK(ordinal>0),
+      state TEXT NOT NULL CHECK(state IN('DRAFT','PLANNED','READY','RUNNING','ENDED','VOID')),
+      FOREIGN KEY(season_id,category_id) REFERENCES category(season_id,id), FOREIGN KEY(season_id,schedule_slot_id) REFERENCES schedule_slot(season_id,id),
+      UNIQUE(schedule_slot_id), UNIQUE(season_id,category_id,id)
+    ) STRICT`,
+    `CREATE TABLE round_slot (
+      id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id), category_id TEXT NOT NULL,
+      round_id TEXT NOT NULL, slot TEXT NOT NULL CHECK(slot IN('A','B','SOLO')), team_id TEXT NOT NULL,
+      count_in_ranking INTEGER NOT NULL CHECK(count_in_ranking IN(0,1)),
+      FOREIGN KEY(season_id,category_id,round_id) REFERENCES round(season_id,category_id,id),
+      FOREIGN KEY(season_id,team_id) REFERENCES team(season_id,id), UNIQUE(round_id,slot), UNIQUE(round_id,team_id)
+    ) STRICT`,
+    `CREATE TRIGGER round_slot_category BEFORE INSERT ON round_slot WHEN NOT EXISTS(SELECT 1 FROM team t WHERE t.id=NEW.team_id AND t.season_id=NEW.season_id AND t.category_id=NEW.category_id) BEGIN SELECT RAISE(ABORT,'ROUND_CATEGORY_SCOPE'); END`
+  ],
+  down:['DROP TABLE round_slot','DROP TABLE round','DROP TABLE schedule_slot','DROP TABLE schedule_proposal','DROP TABLE venue_resource']
 }];
 const ledger = `CREATE TABLE IF NOT EXISTS schema_migration (
   version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL
