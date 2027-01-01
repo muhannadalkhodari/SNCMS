@@ -4,6 +4,7 @@ import {permits} from '../access/policy.ts';
 import {sha256} from '../auth/crypto.ts';
 import {auditInsert} from '../access/audit.ts';
 import {researchScore,aggregateExact,RESEARCH_MAX,type ResearchComponent,type AggregationPolicy} from './research.ts';
+import {socialRubric,criterionQuantumValid} from './social.ts';
 import type {Exact} from './exact.ts';
 type Scope={task_id:string;season_id:string;category_id:string;team_id:string;department:'RESEARCH'|'SOCIAL';component:string;rule_version_id:string;config_json:string;authority:'LOCAL'|'CLOUD';epoch_id:string};
 type Card={id:string;task_id:string;rev:number;author_id:string;payload_json:string;score_n:string;score_d:string;digest:string};
@@ -19,8 +20,8 @@ async function scope(db:Database,p:Principal,taskId:string,authority:'LOCAL'|'CL
  return row;
 }
 const scopeArgs=(s:Scope)=>[s.team_id,s.department,s.component,s.rule_version_id] as const;
-function max(s:Scope){if(s.department!=='RESEARCH'||!Object.hasOwn(RESEARCH_MAX,s.component))throw Error('COMPONENT_NOT_SUPPORTED');return RESEARCH_MAX[s.component as ResearchComponent]}
-function parseValue(s:Scope,value:unknown){if(typeof value!=='string')throw Error('CARD_VALUE_INVALID');return {payload:JSON.stringify({score:value}),score:researchScore(s.component as ResearchComponent,value)}}
+function max(s:Scope){if(s.department==='SOCIAL'&&['C1','C2','C3','C4'].includes(s.component))return 25;if(s.department!=='RESEARCH'||!Object.hasOwn(RESEARCH_MAX,s.component))throw Error('COMPONENT_NOT_SUPPORTED');return RESEARCH_MAX[s.component as ResearchComponent]}
+function parseValue(s:Scope,value:unknown){if(s.department==='SOCIAL'){const {criteria,score}=socialRubric(value);return {payload:JSON.stringify({criteria}),score}}if(typeof value!=='string')throw Error('CARD_VALUE_INVALID');return {payload:JSON.stringify({score:value}),score:researchScore(s.component as ResearchComponent,value)}}
 async function approval(db:Database,s:Scope){return (await db.query<{id:string;revision:number;input_digest:string;score_n:string;score_d:string}>(stmt('SELECT id,revision,input_digest,score_n,score_d FROM evaluation_approval WHERE team_id=? AND department=? AND component=? AND rule_version_id=? ORDER BY revision DESC LIMIT 1',...scopeArgs(s))))[0]??null}
 function guard(s:Scope,p:Principal,chief:boolean,authority:string,at:string){
  const id=crypto.randomUUID(),role=chief?'COMPETITION_CHIEF':s.department==='RESEARCH'?'RESEARCH_JUDGE':'SOCIAL_JUDGE';
@@ -51,10 +52,11 @@ async function heads(db:Database,s:Scope){
  LEFT JOIN evaluation_card_rev v ON v.task_id=a.task_id AND v.rev=(SELECT MAX(x.rev) FROM evaluation_card_rev x WHERE x.task_id=a.task_id)
  WHERE a.team_id=? AND a.department=? AND a.component=? AND a.rule_version_id=? ORDER BY a.task_id`,...scopeArgs(s)));
 }
-function policy(s:Scope):AggregationPolicy|null{const config=JSON.parse(s.config_json) as {researchAggregation?:AggregationPolicy};return config.researchAggregation??null}
+function policy(s:Scope):AggregationPolicy|null{const config=JSON.parse(s.config_json) as {researchAggregation?:AggregationPolicy;socialAggregation?:AggregationPolicy};return (s.department==='RESEARCH'?config.researchAggregation:config.socialAggregation)??null}
 async function derive(db:Database,s:Scope,committeeValue?:string){
  const cards=await heads(db,s),missing=cards.filter(c=>c.id===null).length;const aggregation=policy(s);
- const result=missing||!cards.length?{status:'PENDING' as const,value:null,display:null,reason:'MISSING_CARD'}:aggregateExact(cards.map(c=>({numerator:c.score_n!,denominator:c.score_d!})),max(s),aggregation,committeeValue);
+ let result=missing||!cards.length?{status:'PENDING' as const,value:null,display:null,reason:'MISSING_CARD'}:aggregateExact(cards.map(c=>({numerator:c.score_n!,denominator:c.score_d!})),max(s),aggregation,committeeValue);
+ if(s.department==='SOCIAL'&&result.status==='READY'&&cards.some(c=>c.payload_json!==null&&!criterionQuantumValid(socialRubric(JSON.parse(c.payload_json).criteria).criteria,aggregation?.quantum)))result={status:'REVIEW_REQUIRED',value:null,display:null,reason:'CRITERION_QUANTUM_REQUIRED'};
  const digest=await sha256(JSON.stringify([s.team_id,s.department,s.component,s.rule_version_id,cards.map(c=>[c.task_id,c.id,c.digest]),aggregation,committeeValue??null]));
  return {cards,result,digest,aggregation};
 }
