@@ -1,0 +1,41 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {SqliteDatabase} from '../src/local/db/sqlite.ts';
+import {migrate} from '../src/core/db/migrations.ts';
+import {stmt,type Database} from '../src/core/db/port.ts';
+import {sha256} from '../src/core/auth/crypto.ts';
+import {deriveImportKeys,decryptPayload} from '../src/core/registration/crypto.ts';
+import {stageForm1} from '../src/core/registration/form1.ts';
+import {stageForm2,previewForm2,type Form2Config,type RosterPayload} from '../src/core/registration/form2.ts';
+import {Miniflare} from 'miniflare';
+import {D1DatabaseAdapter,type D1Binding} from '../src/worker/db/d1.ts';
+const now='2027-01-01T00:00:00.000Z';
+async function scenario(db:Database){
+  await migrate(db,now);
+  await db.batch([stmt('INSERT INTO season(id,slug,title,status,timezone,created_at) VALUES(?,?,?,?,?,?)','s','synthetic','Synthetic','DRAFT','UTC',now),...['SCHOOL','UNI'].map(c=>stmt('INSERT INTO category(id,season_id,code,label,min_roster,max_roster,max_round_score,age_rule,grade_rule,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)',c,'s',c,'Synthetic',3,6,200,'t','t',now))]);
+  const h1=Array.from({length:11},(_,i)=>'field'+i),h2=Array.from({length:64},(_,i)=>'field'+i);
+  const keys=await deriveImportKeys(crypto.getRandomValues(new Uint8Array(32)));
+  const base={seasonId:'s',categoryLabels:{Schools:'SCHOOL',Universities:'UNI'} as const};
+  const rows=[['School team','Schools','0900000000'],['Uni team','Universities','0900000001']].map(([name,cat,p])=>({values:['test-time',name!,cat!,'test-org','3','test-contact',p!,'test-role','yes','yes','test@example.invalid']}));
+  await stageForm1(db,{headers:h1,rows},{...base,sourceAlias:'test1',headerDigest:await sha256(JSON.stringify(h1))},keys,now);
+  const config:Form2Config={...base,sourceAlias:'test2',headerDigest:await sha256(JSON.stringify(h2)),supervisorYes:['Yes'],supervisorNo:['No']};
+  const make=(school:boolean)=>{const a=Array<string>(64).fill('');a[0]='test-time';a[1]=school?'School team':'Uni team';a[2]='New test name';a[3]=school?'Schools':'Universities';a[4]=school?'0900000000':'0900000001';a[62]='test@example.invalid';a[63]='synthetic-private-ref';if(school){a[5]='3';a[6]='TEST SUPERVISOR';a[7]='0900000002';a[8]='coach';a[9]='yes'}else{a[34]='No';a[37]='3'}const start=school?10:38;for(let i=0;i<3;i++){const j=start+4*i;a[j]='TEST STUDENT '+i;a[j+1]='2010-01-01';a[j+2]='TEST INSTITUTION';a[j+3]='8'}return a};
+  const school=make(true),uni=make(false);
+  const snap={headers:h2,rows:[{values:school,responseId:'one'},{values:uni,responseId:'two'}]};
+  assert.equal((await previewForm2(db,snap,config,keys)).candidates,2);
+  assert.equal((await db.query(stmt('SELECT id FROM roster_submission'))).length,0);
+  assert.equal((await stageForm2(db,snap,config,keys,now)).candidates,2);
+  assert.equal((await stageForm2(db,snap,config,keys,now)).repeated,2);
+  assert.equal((await db.query(stmt('SELECT id FROM roster_submission'))).length,2);
+  assert.ok((await db.query(stmt('SELECT final_name FROM team'))).every(r=>r.final_name===null));
+  const bad=make(true);bad[38]='INACTIVE TEST MEMBER';bad[4]='0900000099';
+  const review=await stageForm2(db,{headers:h2,rows:[{values:bad,responseId:'ambiguous'}]},config,keys,now);
+  assert.equal(review.review,1);assert.equal(review.reasons.INACTIVE_BRANCH_VALUES,1);assert.equal(review.reasons.NO_UNIQUE_NAME_PHONE_MATCH,1);
+  const changed=make(true);changed[2]='Changed name';assert.equal((await stageForm2(db,{headers:h2,rows:[{values:changed,responseId:'one'}]},config,keys,now)).reasons.EDITED_RESPONSE,1);
+  const saved=await db.query<{source_key:string;identity_key:string;fingerprint:string;encrypted_payload:string;category_code:string}>(stmt("SELECT source_key,identity_key,fingerprint,encrypted_payload,category_code FROM registration_response WHERE source_kind='FORM2' AND status='CANDIDATE'"));
+  assert.doesNotMatch(JSON.stringify(saved),/TEST STUDENT|TEST SUPERVISOR|synthetic-private-ref|0900000000/);
+  for(const r of saved){const data=await decryptPayload(keys,['s',r.source_key,r.identity_key,r.fingerprint].join(':'),r.encrypted_payload) as RosterPayload;assert.equal(data.members.length,3);assert.equal(Boolean(data.supervisor),r.category_code==='SCHOOL')}
+  await assert.rejects(previewForm2(db,{headers:['wrong',...h2.slice(1)],rows:[]},config,keys),/HEADER_MISMATCH/);
+}
+test('SQLite Form2 branch isolation, exact matching, encrypted review',async()=>{const db=new SqliteDatabase(':memory:');try{await scenario(db)}finally{db.close()}});
+test('D1 Form2 branch isolation, exact matching, encrypted review',async()=>{const mf=new Miniflare({host:'127.0.0.1',port:0,cf:false,enableDevRegistry:false,telemetry:{enabled:false},workers:[{config:{name:'form2-test',compatibilityDate:'2026-12-01',manifest:{mainModule:'worker.mjs',modules:{'worker.mjs':{type:'esm',contents:'export default {fetch(){return new Response("ok")}}'}}},env:{DB:{type:'d1',id:'00000000-0000-0000-0000-000000000000'}}}}]});try{await scenario(new D1DatabaseAdapter(await mf.getD1Database('DB') as unknown as D1Binding))}finally{await mf.dispose()}});

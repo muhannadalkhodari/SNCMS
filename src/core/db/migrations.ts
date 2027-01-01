@@ -169,6 +169,19 @@ export const migrations: readonly Migration[] = [{
     ) STRICT`,
   ],
   down:['DROP TABLE import_conflict','DROP TABLE registration_response','DROP TABLE import_run','DROP TABLE team']
+},{
+  version: 6, name: 'registration-roster-staging',
+  up:[
+    `CREATE TABLE roster_submission (
+      id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id), team_id TEXT NOT NULL,
+      response_id TEXT NOT NULL UNIQUE REFERENCES registration_response(id), declared_count INTEGER NOT NULL CHECK(declared_count>0),
+      state TEXT NOT NULL CHECK(state IN('SUBMITTED','REVIEW','SUPERSEDED','ACCEPTED')),
+      created_at TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1 CHECK(revision>0),
+      FOREIGN KEY(season_id,team_id) REFERENCES team(season_id,id)
+    ) STRICT`,
+    `CREATE UNIQUE INDEX one_current_roster_submission ON roster_submission(season_id,team_id) WHERE state IN('SUBMITTED','REVIEW','ACCEPTED')`
+  ],
+  down:['DROP TABLE roster_submission']
 }];
 const ledger = `CREATE TABLE IF NOT EXISTS schema_migration (
   version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL
