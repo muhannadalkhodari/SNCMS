@@ -5,7 +5,8 @@ import type {RobotCategory} from '../core/robotics/animals.ts';
 import type {TeamFacts} from '../core/robotics/individual.ts';
 import type {CardCommand} from '../core/robotics/cards.ts';
 interface Context{taskId:string;attemptId:string;drawId:string;ruleVersionId:string;epochId:string;category:RobotCategory;kind:RoundKind;attemptState:string;role:string;allowedSlots:RobotSlot[];draw:{pieceCode:string;kind:string;positionCode:string}[];revision:number;state:string|null;payload:CardPayload|null}
-interface Receipt{revisionId:string;revision:number;state:string;replayed:boolean;preview:{status:string;reviewReasons:string[];breakdown:{slot:string;previewScore:number}[]}|null}
+interface MatchView{status:string;missing:string[];differences:string[]}
+interface Receipt{revisionId:string;revision:number;state:string;replayed:boolean;preview:{status:string;reviewReasons:string[];breakdown:{slot:string;previewScore:number}[]}|null;reconciliation?:MatchView|null}
 const biomeLabels={SEA:'البحر',FOREST:'غابات الساحل',DESERT:'البادية',RIVER:'النهر',ISLAND:'الجزيرة',SUMMIT:'قمة الجبل',OUTSIDE:'خارج البيئة'};
 const animalLabels={AQUATIC:'مائي',GREEN:'أخضر',DESERT:'صحراوي'};
 const slotLabel=(s:RobotSlot)=>s==='SOLO'?'الفريق':s;
@@ -30,9 +31,9 @@ function TeamEditor({t,update,limit}:{t:TeamFacts;update:(x:TeamFacts)=>void;lim
  </fieldset>
 }
 export function JudgeCard({taskId,onClose}:{taskId:string;onClose:()=>void}){
- const [ctx,setCtx]=useState<Context|null>(null),[payload,setPayload]=useState<CardPayload|null>(null),[error,setError]=useState(''),[receipt,setReceipt]=useState<Receipt|null>(null),[busy,setBusy]=useState(false),[pending,setPending]=useState<CardCommand|null>(null),[dirty,setDirty]=useState(false);
+ const [ctx,setCtx]=useState<Context|null>(null),[payload,setPayload]=useState<CardPayload|null>(null),[error,setError]=useState(''),[receipt,setReceipt]=useState<Receipt|null>(null),[busy,setBusy]=useState(false),[pending,setPending]=useState<CardCommand|null>(null),[dirty,setDirty]=useState(false),[match,setMatch]=useState<MatchView|null>(null);
  const url='/api/v1/robotics/tasks/'+encodeURIComponent(taskId)+'/card';
- async function read(){setBusy(true);setError('');try{const r=await fetch(url,{credentials:'same-origin',cache:'no-store'});if(!r.ok)throw Error();const data=await r.json() as Context;setCtx(data);setPayload(data.payload??initial(data.allowedSlots));setPending(null);setDirty(false);setReceipt(null)}catch{setError('تعذر تحميل البطاقة أو لا توجد صلاحية نشطة.')}finally{setBusy(false)}}
+ async function read(){setBusy(true);setError('');try{const r=await fetch(url,{credentials:'same-origin',cache:'no-store'});if(!r.ok)throw Error();const data=await r.json() as Context;setCtx(data);setPayload(data.payload??initial(data.allowedSlots));setPending(null);setDirty(false);setReceipt(null);setMatch(null)}catch{setError('تعذر تحميل البطاقة أو لا توجد صلاحية نشطة.')}finally{setBusy(false)}}
  useEffect(()=>{void read()},[taskId]);
  function change(p:CardPayload){setPayload(p);setDirty(true);setReceipt(null)}
  async function write(state:'DRAFT'|'SUBMITTED'){
@@ -40,9 +41,10 @@ export function JudgeCard({taskId,onClose}:{taskId:string;onClose:()=>void}){
   setPending(cmd);setBusy(true);setError('');
   try{const r=await fetch(url+'/revisions',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(cmd)});
     if(!r.ok){if(r.status===422||r.status===409||r.status===403||r.status===404){setPending(null);setError(r.status===409?'تعارض الإصدار. أعد قراءة البطاقة قبل تعديلها.':'لم تُقبل الحقائق؛ راجع الإدخالات وصلاحية المحاولة.');return}throw Error()}
-    const ack=await r.json() as Receipt;setReceipt(ack);setCtx({...ctx,revision:ack.revision,state:ack.state});setPending(null);setDirty(false)
+    const ack=await r.json() as Receipt;setReceipt(ack);setMatch(ack.reconciliation??null);setCtx({...ctx,revision:ack.revision,state:ack.state});setPending(null);setDirty(false)
   }catch{setError('لا يوجد تأكيد حفظ. أعد إرسال الطلب نفسه عندما يعود الاتصال.')}finally{setBusy(false)}
  }
+ async function refreshMatch(){if(!ctx)return;try{const response=await fetch('/api/v1/robotics/tasks/'+encodeURIComponent(taskId)+'/attempts/'+encodeURIComponent(ctx.attemptId)+'/reconciliation',{credentials:'same-origin',cache:'no-store'});if(!response.ok)throw Error();setMatch(await response.json() as MatchView)}catch{setError('تعذر التأكد من المطابقة حالياً.')}}
  if(!ctx||!payload)return <section className="panel" id="judge-card"><button className="secondary" onClick={onClose}>إغلاق</button><p role="status">{error||'تحميل البطاقة…'}</p></section>;
  const s=payload.shared,limit=ctx.kind==='SKILLS'?240:150;
  const setShared=(value:CardPayload['shared'])=>change({...payload,shared:value});
@@ -66,5 +68,6 @@ export function JudgeCard({taskId,onClose}:{taskId:string;onClose:()=>void}){
  <fieldset disabled={busy||pending!==null}><legend>الفردي</legend>{payload.teams.map(t=><TeamEditor key={t.slot} t={t} limit={limit} update={x=>change({...payload,teams:payload.teams.map(y=>y.slot===x.slot?x:y)})}/>)}</fieldset>
  <div className="judge-actions" role="group"><button className="primary save-card" disabled={busy||ctx.attemptState==='PLANNED'||!!pending&&pending.state!=='DRAFT'} onClick={()=>write('DRAFT')}>{pending?.state==='DRAFT'?'إعادة محاولة الحفظ':'حفظ المسودة'}</button><button className="secondary submit-card" disabled={busy||ctx.attemptState!=='ENDED'||!!pending&&pending.state!=='SUBMITTED'} onClick={()=>write('SUBMITTED')}>{pending?.state==='SUBMITTED'?'إعادة محاولة الإرسال':'إرسال البطاقة للمراجعة'}</button><button type="button" className="secondary" disabled={busy} onClick={()=>{if(!dirty&&!pending||window.confirm('إعادة قراءة النسخة المحفوظة؟'))void read()}}>تحديث البطاقة</button></div>
  {dirty&&!receipt&&<p role="status">تعديلات غير مؤكدة الخادم</p>}{error&&<p className="error" role="alert">{error}</p>}{receipt&&<div className="notice" role="status"><strong>تم الحفظ · إصدار {receipt.revision}</strong><p>تأكيد الخادم فقط؛ ليس اعتماداً للنتيجة.</p>{receipt.preview&&<p>معاينة {receipt.preview.breakdown.map(b=>b.slot+': '+b.previewScore).join(' · ')} {receipt.preview.status==='REVIEW_REQUIRED'?'· تحتاج مراجعة':''}</p>}</div>}
+ {ctx.state==='SUBMITTED'&&<div className="panel judge-match"><h3>مطابقة البطاقات</h3><button type="button" className="secondary" onClick={refreshMatch}>تحديث المطابقة</button>{match&&<p role="status">{match.status==='PENDING'?'بانتظار بطاقة الحكم الآخر':match.status==='CONFLICT'?'اختلاف في الوقائع المشتركة؛ لا تثبيت':match.status==='MATCHED'?'تطابقت الوقائع؛ بانتظار اعتماد الرئيس':'تحتاج مراجعة الوقائع؛ لا تثبيت'}</p>}{match&&match.differences.length>0&&<ul>{match.differences.map(d=><li key={d}><bdi>{d}</bdi></li>)}</ul>}</div>}
  </section>
 }

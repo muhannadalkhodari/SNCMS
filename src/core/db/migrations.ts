@@ -521,6 +521,30 @@ export const migrations: readonly Migration[] = [{
  `CREATE TRIGGER judge_revision_no_delete BEFORE DELETE ON judge_card_rev BEGIN SELECT RAISE(ABORT,'CARD_IMMUTABLE'); END`
  ],
  down:['DROP TABLE judge_card_rev','DROP TABLE judge_card']
+},{
+ version:18,name:'shared-facts-reconciliation',
+ up:[
+ `CREATE TABLE shared_match_rev (
+  id TEXT PRIMARY KEY NOT NULL, attempt_id TEXT NOT NULL REFERENCES round_attempt(id), rev INTEGER NOT NULL CHECK(rev>0),
+  mode TEXT NOT NULL CHECK(mode IN('SINGLE','DUAL')), status TEXT NOT NULL CHECK(status IN('PENDING','CONFLICT','MATCHED','REVIEW_REQUIRED')),
+  input_digest TEXT NOT NULL, canonical_shared_hash TEXT, conflicts_json TEXT NOT NULL CHECK(json_valid(conflicts_json)),
+  breakdown_json TEXT CHECK(breakdown_json IS NULL OR json_valid(breakdown_json)), actor_id TEXT NOT NULL REFERENCES user_account(id), created_at TEXT NOT NULL,
+  UNIQUE(attempt_id,rev), UNIQUE(attempt_id,input_digest)
+ ) STRICT`,
+ `CREATE TABLE match_card_ref (
+  match_id TEXT NOT NULL REFERENCES shared_match_rev(id), card_rev_id TEXT NOT NULL REFERENCES judge_card_rev(id),
+  role TEXT NOT NULL CHECK(role IN('SINGLE','A','B')), PRIMARY KEY(match_id,role), UNIQUE(match_id,card_rev_id)
+ ) STRICT`,
+ `CREATE TRIGGER shared_match_immutable BEFORE UPDATE ON shared_match_rev BEGIN SELECT RAISE(ABORT,'MATCH_IMMUTABLE'); END`,
+ `CREATE TRIGGER shared_match_no_delete BEFORE DELETE ON shared_match_rev BEGIN SELECT RAISE(ABORT,'MATCH_IMMUTABLE'); END`,
+ `CREATE TRIGGER match_ref_scope BEFORE INSERT ON match_card_ref WHEN NOT EXISTS(
+   SELECT 1 FROM shared_match_rev m JOIN judge_card_rev v ON v.id=NEW.card_rev_id JOIN judge_card c ON c.id=v.card_id JOIN round_judge_assignment a ON a.id=c.assignment_id
+   WHERE m.id=NEW.match_id AND c.attempt_id=m.attempt_id AND v.state='SUBMITTED' AND a.role=NEW.role
+ ) BEGIN SELECT RAISE(ABORT,'MATCH_REFERENCE_SCOPE'); END`,
+ `CREATE TRIGGER match_ref_no_update BEFORE UPDATE ON match_card_ref BEGIN SELECT RAISE(ABORT,'MATCH_IMMUTABLE'); END`,
+ `CREATE TRIGGER match_ref_no_delete BEFORE DELETE ON match_card_ref BEGIN SELECT RAISE(ABORT,'MATCH_IMMUTABLE'); END`
+ ],
+ down:['DROP TABLE match_card_ref','DROP TABLE shared_match_rev']
 }];
 const ledger = `CREATE TABLE IF NOT EXISTS schema_migration (
   version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL
