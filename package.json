@@ -29,11 +29,13 @@
   "devDependencies": {
     "@sparticuz/chromium": "158.0.1",
     "@types/node": "26.6.12",
+    "@types/pngjs": "6.0.5",
     "@types/qrcode": "1.5.5",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "esbuild": "0.28.2",
     "miniflare": "5.20261217.1",
+    "pngjs": "5.0.0",
     "puppeteer-core": "26.3.0",
     "typescript": "7.1.2",
     "vite": "8.4.6",
