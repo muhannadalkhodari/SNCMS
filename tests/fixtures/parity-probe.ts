@@ -10,7 +10,7 @@ export async function parityProbe(db:Database, fixtures:{scoreFixtures:{shared:S
   await db.batch([
     stmt('INSERT INTO season(id,slug,title,status,timezone,created_at) VALUES(?,?,?,?,?,?)','s','synthetic','Synthetic','DRAFT','UTC',at),
     stmt('INSERT INTO category(id,season_id,code,label,min_roster,max_roster,max_round_score,age_rule,grade_rule,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)','c','s','SCHOOL','Synthetic',3,6,200,'test','test',at),
-    stmt('INSERT INTO rule_version(id,season_id,version,source_digest,config_json,approval_status,created_at) VALUES(?,?,?,?,?,?,?)','r','s','fixture','synthetic',JSON.stringify({synthetic:true}),'DRAFT',at),
+    stmt('INSERT INTO rule_version(id,season_id,version,source_digest,config_json,approval_status,approved_by,approved_at,created_at) VALUES(?,?,?,?,?,?,?,?,?)','r','s','fixture','synthetic',JSON.stringify({synthetic:true}),'APPROVED','synthetic-reviewer',at,at),
     stmt('INSERT INTO season_current_rule(season_id,rule_version_id) VALUES(?,?)','s','r'),
   ]);
   const cat=await db.query(stmt('SELECT code,min_roster,max_roster,max_round_score FROM category WHERE season_id=? ORDER BY code','s'));

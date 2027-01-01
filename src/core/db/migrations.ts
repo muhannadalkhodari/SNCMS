@@ -103,6 +103,37 @@ export const migrations: readonly Migration[] = [{
     `CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit_event BEGIN SELECT RAISE(ABORT,'AUDIT_APPEND_ONLY'); END`
   ],
   down: ['DROP TABLE audit_event','DROP TABLE role_assignment','DROP TABLE scoped_task']
+},{
+  version: 4, name: 'versioned-season-configuration',
+  up: [
+    `CREATE TABLE competition (
+      id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id),
+      type TEXT NOT NULL CHECK(type IN('ROBOTICS','RESEARCH','SOCIAL','ENGINEERING','SKILLS')),
+      weight_bp INTEGER NOT NULL CHECK(weight_bp BETWEEN 0 AND 10000), eligibility_flag INTEGER NOT NULL CHECK(eligibility_flag IN(0,1)),
+      created_at TEXT NOT NULL, UNIQUE(season_id,type), UNIQUE(season_id,id)
+    ) STRICT`,
+    `CREATE TABLE milestone (
+      id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id), category_id TEXT,
+      kind TEXT NOT NULL, at_utc TEXT, day_relative TEXT, rule_version_id TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY(season_id,category_id) REFERENCES category(season_id,id),
+      FOREIGN KEY(season_id,rule_version_id) REFERENCES rule_version(season_id,id)
+    ) STRICT`,
+    `CREATE UNIQUE INDEX milestone_scope ON milestone(season_id,coalesce(category_id,''),kind,rule_version_id)`,
+    `CREATE TRIGGER approved_rule_immutable BEFORE UPDATE ON rule_version
+      WHEN OLD.approval_status IN('APPROVED','RETIRED')
+      BEGIN SELECT RAISE(ABORT,'RULE_IMMUTABLE'); END`,
+    `CREATE TRIGGER approved_rule_no_delete BEFORE DELETE ON rule_version
+      WHEN OLD.approval_status IN('APPROVED','RETIRED')
+      BEGIN SELECT RAISE(ABORT,'RULE_IMMUTABLE'); END`,
+    `CREATE TRIGGER current_rule_insert BEFORE INSERT ON season_current_rule
+      WHEN NOT EXISTS(SELECT 1 FROM rule_version r WHERE r.id=NEW.rule_version_id AND r.season_id=NEW.season_id AND r.approval_status='APPROVED')
+      BEGIN SELECT RAISE(ABORT,'RULE_NOT_APPROVED'); END`,
+    `CREATE TRIGGER current_rule_update BEFORE UPDATE ON season_current_rule
+      WHEN NOT EXISTS(SELECT 1 FROM rule_version r WHERE r.id=NEW.rule_version_id AND r.season_id=NEW.season_id AND r.approval_status='APPROVED')
+      BEGIN SELECT RAISE(ABORT,'RULE_NOT_APPROVED'); END`
+  ],
+  down: ['DROP TRIGGER current_rule_update','DROP TRIGGER current_rule_insert','DROP TRIGGER approved_rule_no_delete','DROP TRIGGER approved_rule_immutable','DROP TABLE milestone','DROP TABLE competition']
 }];
 const ledger = `CREATE TABLE IF NOT EXISTS schema_migration (
   version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL
