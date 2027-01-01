@@ -469,6 +469,39 @@ export const migrations: readonly Migration[] = [{
     `CREATE TRIGGER attempt_no_delete BEFORE DELETE ON round_attempt BEGIN SELECT RAISE(ABORT,'ATTEMPT_IMMUTABLE'); END`
   ],
   down:['DROP TABLE round_attempt','DROP TABLE draw_seal','DROP TABLE draw_piece','DROP TABLE draw','DROP TABLE round_task_link','DROP TABLE field_position','DROP TABLE field_layout']
+},{
+  version: 16, name: 'round-judge-and-camera-assignments',
+  up:[
+    `CREATE TABLE round_judge_assignment (
+      id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id), category_id TEXT NOT NULL, attempt_id TEXT NOT NULL,
+      task_id TEXT NOT NULL UNIQUE REFERENCES round_task_link(task_id), user_id TEXT NOT NULL REFERENCES user_account(id),
+      role TEXT NOT NULL CHECK(role IN('SINGLE','A','B')), allowed_round_slot_id TEXT REFERENCES round_slot(id),
+      state TEXT NOT NULL CHECK(state IN('ACTIVE','REVOKED')), assigned_by TEXT NOT NULL REFERENCES user_account(id), created_at TEXT NOT NULL,
+      CHECK((role='SINGLE' AND allowed_round_slot_id IS NULL) OR (role IN('A','B') AND allowed_round_slot_id IS NOT NULL)),
+      FOREIGN KEY(season_id,category_id,attempt_id) REFERENCES round_attempt(season_id,category_id,id)
+    ) STRICT`,
+    `CREATE UNIQUE INDEX one_active_judge_role ON round_judge_assignment(attempt_id,role) WHERE state='ACTIVE'`,
+    `CREATE UNIQUE INDEX one_active_judge_person ON round_judge_assignment(attempt_id,user_id) WHERE state='ACTIVE'`,
+    `CREATE TABLE round_camera_assignment (
+      id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id), category_id TEXT NOT NULL, attempt_id TEXT NOT NULL,
+      task_id TEXT NOT NULL UNIQUE REFERENCES round_task_link(task_id), user_id TEXT NOT NULL REFERENCES user_account(id),
+      state TEXT NOT NULL CHECK(state IN('ACTIVE','REVOKED')), assigned_by TEXT NOT NULL REFERENCES user_account(id), created_at TEXT NOT NULL,
+      FOREIGN KEY(season_id,category_id,attempt_id) REFERENCES round_attempt(season_id,category_id,id)
+    ) STRICT`,
+    `CREATE UNIQUE INDEX one_active_camera ON round_camera_assignment(attempt_id) WHERE state='ACTIVE'`,
+    `CREATE TRIGGER judge_camera_exclusive BEFORE INSERT ON round_judge_assignment WHEN EXISTS(SELECT 1 FROM round_camera_assignment c WHERE c.attempt_id=NEW.attempt_id AND c.user_id=NEW.user_id AND c.state='ACTIVE') BEGIN SELECT RAISE(ABORT,'STAFF_ROLE_CONFLICT'); END`,
+    `CREATE TRIGGER camera_judge_exclusive BEFORE INSERT ON round_camera_assignment WHEN EXISTS(SELECT 1 FROM round_judge_assignment j WHERE j.attempt_id=NEW.attempt_id AND j.user_id=NEW.user_id AND j.state='ACTIVE') BEGIN SELECT RAISE(ABORT,'STAFF_ROLE_CONFLICT'); END`,
+    `CREATE TRIGGER judge_slot_scope BEFORE INSERT ON round_judge_assignment WHEN NOT EXISTS(
+        SELECT 1 FROM round_attempt a JOIN round_task_link l ON l.round_id=a.round_id AND l.season_id=a.season_id AND l.category_id=a.category_id
+        JOIN scoped_task t ON t.id=l.task_id AND t.kind='ROBOTICS' AND t.assigned_user_id=NEW.user_id
+        WHERE a.id=NEW.attempt_id AND a.state='PLANNED' AND l.task_id=NEW.task_id AND (NEW.role='SINGLE' OR EXISTS(SELECT 1 FROM round_slot rs WHERE rs.id=NEW.allowed_round_slot_id AND rs.round_id=a.round_id AND rs.slot=NEW.role)))
+        BEGIN SELECT RAISE(ABORT,'JUDGE_SCOPE'); END`,
+    `CREATE TRIGGER camera_task_scope BEFORE INSERT ON round_camera_assignment WHEN NOT EXISTS(
+        SELECT 1 FROM round_attempt a JOIN round_task_link l ON l.round_id=a.round_id AND l.season_id=a.season_id AND l.category_id=a.category_id
+        JOIN scoped_task t ON t.id=l.task_id AND t.kind='VOLUNTEER' AND t.assigned_user_id=NEW.user_id WHERE a.id=NEW.attempt_id AND a.state='PLANNED' AND l.task_id=NEW.task_id)
+        BEGIN SELECT RAISE(ABORT,'CAMERA_SCOPE'); END`
+  ],
+  down:['DROP TABLE round_camera_assignment','DROP TABLE round_judge_assignment']
 }];
 const ledger = `CREATE TABLE IF NOT EXISTS schema_migration (
   version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL

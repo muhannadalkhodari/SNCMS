@@ -2,6 +2,7 @@ import {sha256} from '../auth/crypto.ts';
 import {stmt,type Database} from '../db/port.ts';
 import type {Principal} from '../auth/service.ts';
 import {permits} from '../access/policy.ts';
+import {revokeAttemptStaffStatements} from './staff.ts';
 import {auditInsert} from '../access/audit.ts';
 export interface Position {code:string;group:'SEA'|'FOREST'|'RIVER'|'MOUNTAIN';xMm:number;yMm:number}
 export const field2027:readonly Position[]=[
@@ -72,6 +73,6 @@ export async function retryRound(db:Database,p:Principal,input:{roundId:string;t
  const prior=(await db.query<{id:string;draw_id:string;attempt_no:number;rule_version_id:string;epoch_id:string}>(stmt("SELECT id,draw_id,attempt_no,rule_version_id,epoch_id FROM round_attempt WHERE round_id=? AND state<>'VOID'",r.id)))[0];
  if(!prior||prior.id!==input.expectedAttemptId||prior.rule_version_id!==r.rule_version_id||prior.epoch_id!==input.epochId)throw Error('STALE_ATTEMPT');
  const id=crypto.randomUUID(),at=now.toISOString(),g=guard(r,p,input.taskId,'COMPETITION_CHIEF',input.epochId,authority,at,"EXISTS(SELECT 1 FROM round_attempt x WHERE x.id=? AND x.round_id=r.id AND x.state<>'VOID')",[prior.id]);
- await db.batch([g.begin,stmt("UPDATE round_attempt SET state='VOID',void_reason=?,revision=revision+1 WHERE id=? AND state<>'VOID'",input.reasonCode,prior.id),stmt('INSERT INTO round_attempt(id,season_id,category_id,round_id,draw_id,rule_version_id,epoch_id,attempt_no,state,judges_mode,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)',id,r.season_id,r.category_id,r.id,prior.draw_id,r.rule_version_id,input.epochId,prior.attempt_no+1,'PLANNED','UNASSIGNED',at),stmt("UPDATE round SET state='PLANNED' WHERE id=?",r.id),await auditInsert({seasonId:r.season_id,epochId:input.epochId,actorId:p.userId,action:'ROUND_RETRY',targetKind:'ROUND',targetId:r.id,priorRevision:prior.attempt_no,newRevision:prior.attempt_no+1,reasonCode:input.reasonCode,at}),g.end]);
+ await db.batch([g.begin,...revokeAttemptStaffStatements(prior.id),stmt("UPDATE round_attempt SET state='VOID',void_reason=?,revision=revision+1 WHERE id=? AND state<>'VOID'",input.reasonCode,prior.id),stmt('INSERT INTO round_attempt(id,season_id,category_id,round_id,draw_id,rule_version_id,epoch_id,attempt_no,state,judges_mode,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)',id,r.season_id,r.category_id,r.id,prior.draw_id,r.rule_version_id,input.epochId,prior.attempt_no+1,'PLANNED','UNASSIGNED',at),stmt("UPDATE round SET state='PLANNED' WHERE id=?",r.id),await auditInsert({seasonId:r.season_id,epochId:input.epochId,actorId:p.userId,action:'ROUND_RETRY',targetKind:'ROUND',targetId:r.id,priorRevision:prior.attempt_no,newRevision:prior.attempt_no+1,reasonCode:input.reasonCode,at}),g.end]);
  return {attemptId:id,drawId:prior.draw_id,attemptNo:prior.attempt_no+1};
 }
