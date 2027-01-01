@@ -1,3 +1,5 @@
+import {paperRoutes} from '../core/paper/http.ts';
+import {createPaperOriginals} from './paper-files.ts';
 import {startBackupSchedule} from './db/backup.ts';
 import {serve} from '@hono/node-server';
 import {createServer} from 'node:https';
@@ -26,7 +28,7 @@ function loadAssets(root:string){
  }
  return files;
 }
-export type OfflineConfig={root:string;dataDir:string;origin:string;bind:string;certPath:string;keyPath:string;initialDemoPassword?:string;backupDir?:string;backupKeyPath?:string;syntheticOnly:true};
+export type OfflineConfig={root:string;dataDir:string;origin:string;bind:string;certPath:string;keyPath:string;initialDemoPassword?:string;backupDir?:string;backupKeyPath?:string;paperDir?:string;paperKeyPath?:string;syntheticOnly:true};
 export async function startOffline(config:OfflineConfig){
  if(config.syntheticOnly!==true)throw Error('FIELD_ACCEPTANCE_REQUIRED');
  const origin=new URL(config.origin);if(origin.protocol!=='https:'||origin.pathname!=='/'||origin.search||origin.hash||origin.username||origin.password||origin.origin!==config.origin)throw Error('TLS_ORIGIN_REQUIRED');
@@ -45,12 +47,16 @@ export async function startOffline(config:OfflineConfig){
   if(!users){if(!config.initialDemoPassword||config.initialDemoPassword.length<16)throw Error('INITIAL_DEMO_PASSWORD_REQUIRED');await seedSyntheticRound(db,config.initialDemoPassword);}
   if(Boolean(config.backupDir)!==Boolean(config.backupKeyPath))throw Error('BACKUP_CONFIG_REQUIRED');
   if(config.backupDir&&config.backupKeyPath){const backupKey=readFileSync(config.backupKeyPath);schedule=startBackupSchedule(db,config.backupDir,backupKey,180_000,result=>{console.log(result.ok?'Encrypted local backup completed':'Encrypted local backup FAILED');});}
-  const app=createApp({mode:'local',version:'0.1.0',auth:{service:new AuthService(db),origin:origin.origin,secureCookies:true},robotics:{db,authority:'LOCAL',syntheticOnly:true},evaluation:{db,authority:'LOCAL',syntheticOnly:true}});
+  if(Boolean(config.paperDir)!==Boolean(config.paperKeyPath))throw Error('PAPER_CONFIG_REQUIRED');
+  const paperMaster=config.paperKeyPath?readFileSync(config.paperKeyPath):null;if(paperMaster&&paperMaster.length!==32)throw Error('PAPER_KEY_SIZE');
+  const derivePaper=(label:string)=>createHash('sha256').update(label).update(paperMaster!).digest();
+  const paper=config.paperDir&&paperMaster?{db,authority:'LOCAL' as const,syntheticOnly:true as const,key:await crypto.subtle.importKey('raw',derivePaper('SNCMS-PAPER-QR') as Uint8Array<ArrayBuffer>,{name:'HMAC',hash:'SHA-256'},false,['sign','verify']),originals:createPaperOriginals(config.paperDir,derivePaper('SNCMS-PAPER-ORIGINAL'))}:undefined;
+  const authOptions={service:new AuthService(db),origin:origin.origin,secureCookies:true};const app=createApp({mode:'local',version:'0.1.0',auth:authOptions,robotics:{db,authority:'LOCAL',syntheticOnly:true},evaluation:{db,authority:'LOCAL',syntheticOnly:true}});if(paper)app.route('/api/v1/paper',paperRoutes(authOptions,paper));
   const fetch=async(request:Request)=>{
    const url=new URL(request.url);if(url.host!==origin.host)return new Response('Invalid host',{status:421});
    if(url.pathname.startsWith('/api/'))return app.fetch(request);
    if(!['GET','HEAD'].includes(request.method))return new Response('Method not allowed',{status:405});
-   const paths=['/','/admin','/judge','/desk','/field','/results','/arena','/offline'];
+   const paths=['/','/admin','/judge','/desk','/field','/results','/arena','/offline','/paper'];
    const asset=assets.get(paths.includes(url.pathname)?'/index.html':url.pathname);if(!asset)return new Response('Not found',{status:404});
    return new Response(request.method==='HEAD'?null:asset.data as Uint8Array<ArrayBuffer>,{headers:{'Content-Type':asset.type,'Cache-Control':url.pathname.startsWith('/assets/')?'public, max-age=31536000, immutable':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; connect-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"}});
   };
@@ -61,6 +67,6 @@ export async function startOffline(config:OfflineConfig){
 if(process.argv[1]&&basename(process.argv[1])==='server.mjs'){
  const env=process.env,required=(k:string)=>{const value=env[k];if(!value)throw Error('Missing '+k);return value};
  if(env.SNCMS_OFFLINE_SYNTHETIC!=='1')throw Error('Only synthetic mode until field acceptance');
- const runtime=await startOffline({root:dirname(fileURLToPath(import.meta.url)),dataDir:required('SNCMS_DATA_DIR'),origin:required('SNCMS_ORIGIN'),bind:env.SNCMS_BIND??'127.0.0.1',certPath:required('SNCMS_TLS_CERT'),keyPath:required('SNCMS_TLS_KEY'),...(env.SNCMS_DEMO_PASSWORD?{initialDemoPassword:env.SNCMS_DEMO_PASSWORD}:{}),...(env.SNCMS_BACKUP_DIR?{backupDir:env.SNCMS_BACKUP_DIR}:{}),...(env.SNCMS_BACKUP_KEY_FILE?{backupKeyPath:env.SNCMS_BACKUP_KEY_FILE}:{}),syntheticOnly:true});
+ const runtime=await startOffline({root:dirname(fileURLToPath(import.meta.url)),dataDir:required('SNCMS_DATA_DIR'),origin:required('SNCMS_ORIGIN'),bind:env.SNCMS_BIND??'127.0.0.1',certPath:required('SNCMS_TLS_CERT'),keyPath:required('SNCMS_TLS_KEY'),...(env.SNCMS_DEMO_PASSWORD?{initialDemoPassword:env.SNCMS_DEMO_PASSWORD}:{}),...(env.SNCMS_BACKUP_DIR?{backupDir:env.SNCMS_BACKUP_DIR}:{}),...(env.SNCMS_BACKUP_KEY_FILE?{backupKeyPath:env.SNCMS_BACKUP_KEY_FILE}:{}),...(env.SNCMS_PAPER_DIR?{paperDir:env.SNCMS_PAPER_DIR}:{}),...(env.SNCMS_PAPER_KEY_FILE?{paperKeyPath:env.SNCMS_PAPER_KEY_FILE}:{}),syntheticOnly:true});
  console.log('SNCMS synthetic local server ready');for(const event of ['SIGTERM','SIGINT'] as const)process.once(event,()=>{void runtime.close().then(()=>process.exit(0))});
 }

@@ -735,6 +735,14 @@ export const migrations: readonly Migration[] = [{
  `CREATE TRIGGER paper_scan_no_delete BEFORE DELETE ON paper_scan BEGIN SELECT RAISE(ABORT,'SCAN_IMMUTABLE'); END`
  ],
  down:['DROP TABLE paper_scan','DROP TABLE paper_review_scope']
+},{
+ version:31,name:'independent-paper-review-and-card-commit',
+ up:[
+ `CREATE TABLE paper_review (id TEXT PRIMARY KEY NOT NULL, manifest_id TEXT NOT NULL REFERENCES paper_manifest(id), task_id TEXT NOT NULL REFERENCES scoped_task(id), reviewer_id TEXT NOT NULL REFERENCES user_account(id), revision INTEGER NOT NULL CHECK(revision>0), scan_ids_json TEXT NOT NULL CHECK(json_valid(scan_ids_json)), payload_json TEXT NOT NULL CHECK(json_valid(payload_json)), digest TEXT NOT NULL, reason_code TEXT NOT NULL, reviewed_at TEXT NOT NULL, UNIQUE(manifest_id,reviewer_id,revision)) STRICT`,
+ `CREATE TABLE paper_commit (manifest_id TEXT PRIMARY KEY NOT NULL REFERENCES paper_manifest(id), review_a_id TEXT NOT NULL REFERENCES paper_review(id), review_b_id TEXT NOT NULL REFERENCES paper_review(id), card_revision_id TEXT NOT NULL UNIQUE REFERENCES judge_card_rev(id), committed_by TEXT NOT NULL REFERENCES user_account(id), committed_at TEXT NOT NULL, CHECK(review_a_id<>review_b_id)) STRICT`,
+ ...['paper_review','paper_commit'].flatMap(t=>[`CREATE TRIGGER ${t}_immutable BEFORE UPDATE ON ${t} BEGIN SELECT RAISE(ABORT,'PAPER_REVIEW_IMMUTABLE'); END`,`CREATE TRIGGER ${t}_no_delete BEFORE DELETE ON ${t} BEGIN SELECT RAISE(ABORT,'PAPER_REVIEW_IMMUTABLE'); END`])
+ ],
+ down:['DROP TABLE paper_commit','DROP TABLE paper_review']
 }];
 const ledger = `CREATE TABLE IF NOT EXISTS schema_migration (
   version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL
