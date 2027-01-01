@@ -6,7 +6,7 @@ import {auditInsert} from '../access/audit.ts';
 import {researchScore,aggregateExact,RESEARCH_MAX,type ResearchComponent,type AggregationPolicy} from './research.ts';
 import {socialRubric,criterionQuantumValid} from './social.ts';
 import type {Exact} from './exact.ts';
-type Scope={task_id:string;season_id:string;category_id:string;team_id:string;department:'RESEARCH'|'SOCIAL';component:string;rule_version_id:string;config_json:string;authority:'LOCAL'|'CLOUD';epoch_id:string};
+type Scope={task_id:string;season_id:string;category_id:string;team_id:string;department:'RESEARCH'|'SOCIAL';component:string;rule_version_id:string;config_json:string;submission_rev_id:string|null;authority:'LOCAL'|'CLOUD';epoch_id:string};
 type Card={id:string;task_id:string;rev:number;author_id:string;payload_json:string;score_n:string;score_d:string;digest:string};
 async function scope(db:Database,p:Principal,taskId:string,authority:'LOCAL'|'CLOUD',chief=false){
  const table=chief?'evaluation_chief_scope':'evaluation_assignment';
@@ -48,7 +48,7 @@ export async function writeEvaluationCard(db:Database,p:Principal,taskId:string,
  return {revision:rev,id,score,replayed:false};
 }
 async function heads(db:Database,s:Scope){
- return db.query<{task_id:string;id:string|null;author_id:string|null;score_n:string|null;score_d:string|null;payload_json:string|null;digest:string|null}>(stmt(`SELECT a.task_id,v.id,v.author_id,v.score_n,v.score_d,v.payload_json,v.digest FROM evaluation_assignment a JOIN scoped_task t ON t.id=a.task_id AND t.state='ACTIVE'
+ return db.query<{task_id:string;id:string|null;author_id:string|null;score_n:string|null;score_d:string|null;payload_json:string|null;digest:string|null;submission_rev_id:string|null}>(stmt(`SELECT a.task_id,a.submission_rev_id,v.id,v.author_id,v.score_n,v.score_d,v.payload_json,v.digest FROM evaluation_assignment a JOIN scoped_task t ON t.id=a.task_id AND t.state='ACTIVE'
  LEFT JOIN evaluation_card_rev v ON v.task_id=a.task_id AND v.rev=(SELECT MAX(x.rev) FROM evaluation_card_rev x WHERE x.task_id=a.task_id)
  WHERE a.team_id=? AND a.department=? AND a.component=? AND a.rule_version_id=? ORDER BY a.task_id`,...scopeArgs(s)));
 }
@@ -56,6 +56,7 @@ function policy(s:Scope):AggregationPolicy|null{const config=JSON.parse(s.config
 async function derive(db:Database,s:Scope,committeeValue?:string){
  const cards=await heads(db,s),missing=cards.filter(c=>c.id===null).length;const aggregation=policy(s);
  let result=missing||!cards.length?{status:'PENDING' as const,value:null,display:null,reason:'MISSING_CARD'}:aggregateExact(cards.map(c=>({numerator:c.score_n!,denominator:c.score_d!})),max(s),aggregation,committeeValue);
+ if(cards.some(c=>c.submission_rev_id!==s.submission_rev_id))result={status:'REVIEW_REQUIRED',value:null,display:null,reason:'SUBMISSION_REVISION_CONFLICT'};
  if(s.department==='SOCIAL'&&result.status==='READY'&&cards.some(c=>c.payload_json!==null&&!criterionQuantumValid(socialRubric(JSON.parse(c.payload_json).criteria).criteria,aggregation?.quantum)))result={status:'REVIEW_REQUIRED',value:null,display:null,reason:'CRITERION_QUANTUM_REQUIRED'};
  const digest=await sha256(JSON.stringify([s.team_id,s.department,s.component,s.rule_version_id,cards.map(c=>[c.task_id,c.id,c.digest]),aggregation,committeeValue??null]));
  return {cards,result,digest,aggregation};
@@ -70,6 +71,6 @@ export async function approveEvaluation(db:Database,p:Principal,taskId:string,in
  if(d.result.status!=='READY'||!d.result.value||d.digest!==input.inputDigest||d.cards.some(c=>c.author_id===p.userId)||await approval(db,s))throw Error('EVALUATION_REVIEW_REQUIRED');
  const at=now.toISOString(),id=crypto.randomUUID(),g=guard(s,p,true,authority,at),h=crypto.randomUUID(),commands:Statement[]=[g.begin,stmt(`INSERT INTO write_guard(id,ok) SELECT ?,CASE WHEN NOT EXISTS(SELECT 1 FROM evaluation_approval WHERE team_id=? AND department=? AND component=? AND rule_version_id=?) AND (SELECT COUNT(*) FROM evaluation_assignment a JOIN scoped_task t ON t.id=a.task_id AND t.state='ACTIVE' WHERE a.team_id=? AND a.department=? AND a.component=? AND a.rule_version_id=?)=? THEN 1 ELSE 0 END`,h,...scopeArgs(s),...scopeArgs(s),d.cards.length)];
  for(const c of d.cards){const check=crypto.randomUUID();commands.push(stmt("INSERT INTO write_guard(id,ok) SELECT ?,CASE WHEN EXISTS(SELECT 1 FROM scoped_task WHERE id=? AND state='ACTIVE') AND COALESCE((SELECT id FROM evaluation_card_rev WHERE task_id=? ORDER BY rev DESC LIMIT 1),'')=? THEN 1 ELSE 0 END",check,c.task_id,c.task_id,c.id!),stmt('DELETE FROM write_guard WHERE id=?',check))}
- commands.push(stmt('INSERT INTO evaluation_approval(id,season_id,category_id,team_id,department,component,rule_version_id,revision,input_digest,score_n,score_d,approver_id,reason_code,decision_ref,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',id,s.season_id,s.category_id,s.team_id,s.department,s.component,s.rule_version_id,1,d.digest,d.result.value.numerator,d.result.value.denominator,p.userId,input.reasonCode,d.aggregation?.decisionRef??null,at),...d.cards.map(c=>stmt('INSERT INTO evaluation_approval_ref(approval_id,card_rev_id) VALUES(?,?)',id,c.id!)),await auditInsert({seasonId:s.season_id,epochId:s.epoch_id,actorId:p.userId,action:'EVALUATION_APPROVED',targetKind:'TEAM',targetId:s.team_id,priorRevision:0,newRevision:1,reasonCode:input.reasonCode,at}),stmt('DELETE FROM write_guard WHERE id=?',h),g.end);
+ commands.push(stmt('INSERT INTO evaluation_approval(id,season_id,category_id,team_id,department,component,rule_version_id,revision,input_digest,score_n,score_d,approver_id,reason_code,decision_ref,created_at,submission_rev_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',id,s.season_id,s.category_id,s.team_id,s.department,s.component,s.rule_version_id,1,d.digest,d.result.value.numerator,d.result.value.denominator,p.userId,input.reasonCode,d.aggregation?.decisionRef??null,at,s.submission_rev_id),...d.cards.map(c=>stmt('INSERT INTO evaluation_approval_ref(approval_id,card_rev_id) VALUES(?,?)',id,c.id!)),await auditInsert({seasonId:s.season_id,epochId:s.epoch_id,actorId:p.userId,action:'EVALUATION_APPROVED',targetKind:'TEAM',targetId:s.team_id,priorRevision:0,newRevision:1,reasonCode:input.reasonCode,at}),stmt('DELETE FROM write_guard WHERE id=?',h),g.end);
  await db.batch(commands);return {id,score:d.result.value,status:'APPROVED'};
 }

@@ -623,6 +623,21 @@ export const migrations: readonly Migration[] = [{
  `CREATE TRIGGER phase_announcement_no_delete BEFORE DELETE ON phase_announcement BEGIN SELECT RAISE(ABORT,'PHASE_IMMUTABLE'); END`
  ],
  down:['DROP TABLE phase_announcement']
+},{
+ version:22,name:'evaluation-submission-revision-binding',
+ up:[
+ `ALTER TABLE evaluation_assignment ADD COLUMN submission_rev_id TEXT REFERENCES submission_rev(id)`,
+ `ALTER TABLE evaluation_chief_scope ADD COLUMN submission_rev_id TEXT REFERENCES submission_rev(id)`,
+ `ALTER TABLE evaluation_approval ADD COLUMN submission_rev_id TEXT REFERENCES submission_rev(id)`,
+ `CREATE TRIGGER evaluation_assignment_submission_scope BEFORE INSERT ON evaluation_assignment WHEN NEW.submission_rev_id IS NOT NULL AND NOT EXISTS(
+ SELECT 1 FROM submission_rev r JOIN submission s ON s.id=r.submission_id AND s.season_id=r.season_id WHERE r.id=NEW.submission_rev_id AND s.team_id=NEW.team_id AND s.season_id=NEW.season_id AND r.rule_version_id=NEW.rule_version_id AND ((NEW.department='SOCIAL' AND s.kind='SOCIAL_'||NEW.component) OR (NEW.department='RESEARCH' AND ((NEW.component='REPORT' AND s.kind='RESEARCH_REPORT') OR (NEW.component='PRESENTATION' AND s.kind='RESEARCH_SLIDES'))))
+ ) BEGIN SELECT RAISE(ABORT,'EVALUATION_SUBMISSION_SCOPE'); END`,
+ `CREATE TRIGGER evaluation_assignment_submission_immutable BEFORE UPDATE OF submission_rev_id ON evaluation_assignment WHEN OLD.submission_rev_id IS NOT NEW.submission_rev_id BEGIN SELECT RAISE(ABORT,'EVALUATION_SUBMISSION_IMMUTABLE'); END`,
+ `CREATE TRIGGER evaluation_chief_submission_scope BEFORE INSERT ON evaluation_chief_scope WHEN NEW.submission_rev_id IS NOT NULL AND NOT EXISTS(
+ SELECT 1 FROM submission_rev r JOIN submission s ON s.id=r.submission_id AND s.season_id=r.season_id WHERE r.id=NEW.submission_rev_id AND s.team_id=NEW.team_id AND s.season_id=NEW.season_id AND r.rule_version_id=NEW.rule_version_id AND ((NEW.department='SOCIAL' AND s.kind='SOCIAL_'||NEW.component) OR (NEW.department='RESEARCH' AND ((NEW.component='REPORT' AND s.kind='RESEARCH_REPORT') OR (NEW.component='PRESENTATION' AND s.kind='RESEARCH_SLIDES'))))
+ ) BEGIN SELECT RAISE(ABORT,'EVALUATION_SUBMISSION_SCOPE'); END`
+ ],
+ down:['DROP TRIGGER evaluation_assignment_submission_scope','DROP TRIGGER evaluation_assignment_submission_immutable','DROP TRIGGER evaluation_chief_submission_scope','ALTER TABLE evaluation_approval DROP COLUMN submission_rev_id','ALTER TABLE evaluation_chief_scope DROP COLUMN submission_rev_id','ALTER TABLE evaluation_assignment DROP COLUMN submission_rev_id']
 }];
 const ledger = `CREATE TABLE IF NOT EXISTS schema_migration (
   version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL
