@@ -406,6 +406,69 @@ export const migrations: readonly Migration[] = [{
     `CREATE TRIGGER round_slot_category BEFORE INSERT ON round_slot WHEN NOT EXISTS(SELECT 1 FROM team t WHERE t.id=NEW.team_id AND t.season_id=NEW.season_id AND t.category_id=NEW.category_id) BEGIN SELECT RAISE(ABORT,'ROUND_CATEGORY_SCOPE'); END`
   ],
   down:['DROP TABLE round_slot','DROP TABLE round','DROP TABLE schedule_slot','DROP TABLE schedule_proposal','DROP TABLE venue_resource']
+},{
+  version: 15, name: 'field-layout-draw-and-attempt-history',
+  up:[
+    `CREATE TABLE field_layout (
+      id TEXT PRIMARY KEY NOT NULL, version TEXT NOT NULL UNIQUE, digest TEXT NOT NULL,
+      width_mm INTEGER NOT NULL CHECK(width_mm>0), height_mm INTEGER NOT NULL CHECK(height_mm>0),
+      verification_state TEXT NOT NULL CHECK(verification_state IN('DIGITAL_VERIFIED','FIELD_VERIFIED')), created_at TEXT NOT NULL
+    ) STRICT`,
+    `CREATE TABLE field_position (
+      id TEXT PRIMARY KEY NOT NULL, layout_id TEXT NOT NULL REFERENCES field_layout(id), code TEXT NOT NULL,
+      group_code TEXT NOT NULL CHECK(group_code IN('SEA','FOREST','RIVER','MOUNTAIN')), x_mm INTEGER NOT NULL CHECK(x_mm>=0), y_mm INTEGER NOT NULL CHECK(y_mm>=0),
+      UNIQUE(layout_id,code), UNIQUE(layout_id,id)
+    ) STRICT`,
+    `CREATE TABLE round_task_link (
+      task_id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id), category_id TEXT NOT NULL, round_id TEXT NOT NULL,
+      FOREIGN KEY(season_id,category_id,task_id) REFERENCES scoped_task(season_id,category_id,id),
+      FOREIGN KEY(season_id,category_id,round_id) REFERENCES round(season_id,category_id,id)
+    ) STRICT`,
+    `CREATE TABLE draw (
+      id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id), category_id TEXT NOT NULL, round_id TEXT NOT NULL UNIQUE,
+      layout_id TEXT NOT NULL REFERENCES field_layout(id), rule_version_id TEXT NOT NULL, positions_digest TEXT NOT NULL,
+      drawn_by TEXT NOT NULL REFERENCES user_account(id), drawn_at TEXT NOT NULL,
+      FOREIGN KEY(season_id,category_id,round_id) REFERENCES round(season_id,category_id,id),
+      FOREIGN KEY(season_id,rule_version_id) REFERENCES rule_version(season_id,id), UNIQUE(round_id,id)
+    ) STRICT`,
+    `CREATE TABLE draw_piece (
+      id TEXT PRIMARY KEY NOT NULL, draw_id TEXT NOT NULL REFERENCES draw(id), piece_code TEXT NOT NULL, position_id TEXT NOT NULL REFERENCES field_position(id),
+      kind TEXT NOT NULL CHECK(kind IN('FIRE','WASTE','BROWN')), UNIQUE(draw_id,piece_code), UNIQUE(draw_id,position_id)
+    ) STRICT`,
+    `CREATE TABLE draw_seal (draw_id TEXT PRIMARY KEY NOT NULL REFERENCES draw(id), sealed_at TEXT NOT NULL) STRICT`,
+    `CREATE TABLE round_attempt (
+      id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id), category_id TEXT NOT NULL, round_id TEXT NOT NULL, draw_id TEXT NOT NULL,
+      rule_version_id TEXT NOT NULL, epoch_id TEXT NOT NULL, attempt_no INTEGER NOT NULL CHECK(attempt_no>0),
+      state TEXT NOT NULL CHECK(state IN('PLANNED','RUNNING','ENDED','VOID')),
+      judges_mode TEXT NOT NULL CHECK(judges_mode IN('UNASSIGNED','SINGLE','DUAL')),
+      void_reason TEXT, created_at TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1 CHECK(revision>0),
+      FOREIGN KEY(season_id,category_id,round_id) REFERENCES round(season_id,category_id,id), FOREIGN KEY(round_id,draw_id) REFERENCES draw(round_id,id),
+      FOREIGN KEY(season_id,rule_version_id) REFERENCES rule_version(season_id,id), FOREIGN KEY(season_id,epoch_id) REFERENCES authority_epoch(season_id,id),
+      UNIQUE(round_id,attempt_no), UNIQUE(round_id,id), UNIQUE(season_id,category_id,id)
+    ) STRICT`,
+    `CREATE UNIQUE INDEX one_effective_attempt ON round_attempt(round_id) WHERE state<>'VOID'`,
+    `CREATE TRIGGER field_position_no_update BEFORE UPDATE ON field_position BEGIN SELECT RAISE(ABORT,'LAYOUT_IMMUTABLE'); END`,
+    `CREATE TRIGGER field_position_no_delete BEFORE DELETE ON field_position BEGIN SELECT RAISE(ABORT,'LAYOUT_IMMUTABLE'); END`,
+    `CREATE TRIGGER draw_piece_sealed BEFORE INSERT ON draw_piece WHEN EXISTS(SELECT 1 FROM draw_seal WHERE draw_id=NEW.draw_id) BEGIN SELECT RAISE(ABORT,'DRAW_IMMUTABLE'); END`,
+    `CREATE TRIGGER draw_seal_valid BEFORE INSERT ON draw_seal WHEN NOT EXISTS(
+      SELECT 1 FROM draw d JOIN category c ON c.id=d.category_id AND c.season_id=d.season_id WHERE d.id=NEW.draw_id AND
+      (SELECT COUNT(*) FROM draw_piece p JOIN field_position f ON f.id=p.position_id WHERE p.draw_id=d.id AND p.kind='FIRE' AND f.group_code='FOREST')=3 AND
+      (SELECT COUNT(*) FROM draw_piece p JOIN field_position f ON f.id=p.position_id WHERE p.draw_id=d.id AND p.kind='WASTE' AND f.group_code='SEA')=1 AND
+      (SELECT COUNT(*) FROM draw_piece p JOIN field_position f ON f.id=p.position_id WHERE p.draw_id=d.id AND p.kind='WASTE' AND f.group_code='RIVER')=2 AND
+      (SELECT COUNT(*) FROM draw_piece p JOIN field_position f ON f.id=p.position_id WHERE p.draw_id=d.id AND p.kind='BROWN' AND f.group_code='MOUNTAIN')=CASE WHEN c.code='UNI' THEN 1 ELSE 0 END AND
+      (SELECT COUNT(*) FROM draw_piece WHERE draw_id=d.id)=CASE WHEN c.code='UNI' THEN 7 ELSE 6 END)
+      BEGIN SELECT RAISE(ABORT,'DRAW_INVALID'); END`,
+    `CREATE TRIGGER draw_seal_no_delete BEFORE DELETE ON draw_seal BEGIN SELECT RAISE(ABORT,'DRAW_IMMUTABLE'); END`,
+    `CREATE TRIGGER attempt_requires_seal BEFORE INSERT ON round_attempt WHEN NOT EXISTS(SELECT 1 FROM draw_seal s JOIN draw d ON d.id=s.draw_id WHERE s.draw_id=NEW.draw_id AND d.rule_version_id=NEW.rule_version_id) BEGIN SELECT RAISE(ABORT,'DRAW_UNSEALED'); END`,
+    `CREATE TRIGGER draw_no_update BEFORE UPDATE ON draw BEGIN SELECT RAISE(ABORT,'DRAW_IMMUTABLE'); END`,
+    `CREATE TRIGGER draw_no_delete BEFORE DELETE ON draw BEGIN SELECT RAISE(ABORT,'DRAW_IMMUTABLE'); END`,
+    `CREATE TRIGGER draw_piece_no_update BEFORE UPDATE ON draw_piece BEGIN SELECT RAISE(ABORT,'DRAW_IMMUTABLE'); END`,
+    `CREATE TRIGGER draw_piece_no_delete BEFORE DELETE ON draw_piece BEGIN SELECT RAISE(ABORT,'DRAW_IMMUTABLE'); END`,
+    `CREATE TRIGGER draw_position_scope BEFORE INSERT ON draw_piece WHEN NOT EXISTS(SELECT 1 FROM draw d JOIN field_position p ON p.layout_id=d.layout_id WHERE d.id=NEW.draw_id AND p.id=NEW.position_id) BEGIN SELECT RAISE(ABORT,'DRAW_POSITION_SCOPE'); END`,
+    `CREATE TRIGGER attempt_identity_immutable BEFORE UPDATE ON round_attempt WHEN OLD.round_id<>NEW.round_id OR OLD.draw_id<>NEW.draw_id OR OLD.attempt_no<>NEW.attempt_no OR OLD.rule_version_id<>NEW.rule_version_id OR OLD.epoch_id<>NEW.epoch_id OR OLD.state='VOID' BEGIN SELECT RAISE(ABORT,'ATTEMPT_IDENTITY_IMMUTABLE'); END`,
+    `CREATE TRIGGER attempt_no_delete BEFORE DELETE ON round_attempt BEGIN SELECT RAISE(ABORT,'ATTEMPT_IMMUTABLE'); END`
+  ],
+  down:['DROP TABLE round_attempt','DROP TABLE draw_seal','DROP TABLE draw_piece','DROP TABLE draw','DROP TABLE round_task_link','DROP TABLE field_position','DROP TABLE field_layout']
 }];
 const ledger = `CREATE TABLE IF NOT EXISTS schema_migration (
   version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL
