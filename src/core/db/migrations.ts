@@ -345,6 +345,32 @@ export const migrations: readonly Migration[] = [{
     `CREATE TRIGGER attendance_no_delete BEFORE DELETE ON attendance BEGIN SELECT RAISE(ABORT,'ATTENDANCE_IMMUTABLE'); END`
   ],
   down:['DROP TABLE attendance']
+},{
+  version: 13, name: 'technical-inspection-evidence',
+  up:[
+    `ALTER TABLE submission_verification ADD COLUMN engineering_pages INTEGER CHECK(engineering_pages>0)`,
+    `ALTER TABLE submission_verification ADD COLUMN engineering_content_verified INTEGER CHECK(engineering_content_verified IN(0,1))`,
+    `CREATE TABLE inspection_assignment (
+      task_id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id), category_id TEXT NOT NULL, team_id TEXT NOT NULL,
+      FOREIGN KEY(season_id,category_id,task_id) REFERENCES scoped_task(season_id,category_id,id),
+      FOREIGN KEY(season_id,team_id) REFERENCES team(season_id,id)
+    ) STRICT`,
+    `CREATE TRIGGER inspection_assignment_scope BEFORE INSERT ON inspection_assignment
+      WHEN NOT EXISTS(SELECT 1 FROM team t JOIN scoped_task task ON task.id=NEW.task_id AND task.season_id=t.season_id AND task.category_id=t.category_id WHERE t.id=NEW.team_id AND t.season_id=NEW.season_id AND t.category_id=NEW.category_id AND task.kind='INSPECTION')
+      BEGIN SELECT RAISE(ABORT,'INSPECTION_TASK_SCOPE'); END`,
+    `CREATE TABLE inspection (
+      id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id), team_id TEXT NOT NULL, task_id TEXT NOT NULL REFERENCES inspection_assignment(task_id),
+      revision INTEGER NOT NULL CHECK(revision>0), rule_version_id TEXT NOT NULL, config_digest TEXT NOT NULL,
+      state TEXT NOT NULL CHECK(state IN('PASS','FAIL','RECHECK_REQUIRED')), width_mm INTEGER, length_mm INTEGER, height_mm INTEGER,
+      manual_wireless INTEGER CHECK(manual_wireless IN(0,1)), safe_observed INTEGER CHECK(safe_observed IN(0,1)),
+      reason_code TEXT NOT NULL, inspector_id TEXT NOT NULL REFERENCES user_account(id), checked_at TEXT NOT NULL,
+      FOREIGN KEY(season_id,team_id) REFERENCES team(season_id,id), FOREIGN KEY(season_id,rule_version_id) REFERENCES rule_version(season_id,id),
+      UNIQUE(team_id,revision)
+    ) STRICT`,
+    `CREATE TRIGGER inspection_no_update BEFORE UPDATE ON inspection BEGIN SELECT RAISE(ABORT,'INSPECTION_IMMUTABLE'); END`,
+    `CREATE TRIGGER inspection_no_delete BEFORE DELETE ON inspection BEGIN SELECT RAISE(ABORT,'INSPECTION_IMMUTABLE'); END`
+  ],
+  down:['DROP TABLE inspection','DROP TABLE inspection_assignment','ALTER TABLE submission_verification DROP COLUMN engineering_content_verified','ALTER TABLE submission_verification DROP COLUMN engineering_pages']
 }];
 const ledger = `CREATE TABLE IF NOT EXISTS schema_migration (
   version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL

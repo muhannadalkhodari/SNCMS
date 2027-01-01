@@ -8,6 +8,9 @@ import {randomHex} from '../src/core/auth/crypto.ts';
 import {deriveImportKeys,encryptPayload} from '../src/core/registration/crypto.ts';
 import {reviewRoster,lockRoster,requestRosterChange} from '../src/core/registration/roster.ts';
 import {registerPrivateFile,recordConsent,consentStatus} from '../src/core/registration/consent.ts';
+import {recordInspection,invalidateInspection,roundPrerequisites,inspect} from '../src/core/operations/inspection.ts';
+import {recordSubmission,verifySubmission} from '../src/core/operations/submissions.ts';
+import {addMilestone} from '../src/core/operations/milestones.ts';
 import {recordAttendance,attendanceSummary,confirmOriginal} from '../src/core/operations/attendance.ts';
 import {saveProfileDraft,approveProfileDraft,publicProfileCandidate} from '../src/core/registration/profile.ts';
 import type {RosterPayload} from '../src/core/registration/form2.ts';
@@ -21,7 +24,7 @@ async function scenario(db:Database){
  await db.batch([
  stmt('INSERT INTO season(id,slug,title,status,timezone,age_ref_date,created_at) VALUES(?,?,?,?,?,?,?)','s','synthetic','Synthetic','DRAFT','UTC','2027-03-21',at),
  stmt('INSERT INTO category(id,season_id,code,label,min_roster,max_roster,max_round_score,age_rule,grade_rule,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)','c','s','SCHOOL','Synthetic',3,6,200,'t','t',at),
- stmt('INSERT INTO rule_version(id,season_id,version,source_digest,config_json,approval_status,approved_by,approved_at,created_at) VALUES(?,?,?,?,?,?,?,?,?)','r','s','fixture','synthetic','{}','APPROVED',a,at,at),
+ stmt('INSERT INTO rule_version(id,season_id,version,source_digest,config_json,approval_status,approved_by,approved_at,created_at) VALUES(?,?,?,?,?,?,?,?,?)','r','s','fixture','synthetic',JSON.stringify({robotMaxDimensionMm:300}),'APPROVED',a,at,at),
  stmt('INSERT INTO season_current_rule(season_id,rule_version_id) VALUES(?,?)','s','r'),
  stmt('INSERT INTO authority_epoch(id,season_id,epoch_no,authority,state,started_at) VALUES(?,?,?,?,?,?)','e','s',1,'LOCAL','ACTIVE',at),
  ...[[a,'SEASON_ADMIN'],[b,'REGISTRATION']].map(([u,r],i)=>stmt('INSERT INTO role_assignment(id,user_id,role_code,season_id,category_id,state,created_at,created_by) VALUES(?,?,?,?,?,?,?,?)','g'+i,u!,r!,'s','c','ACTIVE',at,a)),
@@ -74,6 +77,27 @@ async function scenario(db:Database){
  await recordAttendance(db,reception.principal,{...attendance,subjectKind:'MEMBER',subjectId:members[0]!.id,expectedRevision:1,state:'ABSENT',checkType:'MANUAL_CORRECTION',reasonCode:'ABSENCE_RECORDED'},'LOCAL');
  const summary=await attendanceSummary(db,'t',1);assert.equal(summary?.present,2);assert.ok(summary?.reasons.includes('TWO_PRESENT_REVIEW'));
  assert.equal((await db.query(stmt('SELECT registration_status FROM team')))[0]?.registration_status,'ACCEPTED');
+ await recordAttendance(db,reception.principal,{...attendance,subjectKind:'MEMBER',subjectId:members[0]!.id,expectedRevision:2,state:'PRESENT',checkType:'MANUAL_CORRECTION',reasonCode:'PRESENCE_RECORDED'},'LOCAL');
+ const inspector=await provisionUser(db,'inspector.test',password),delivery=await provisionUser(db,'delivery.test',password);
+ await db.batch([stmt('INSERT INTO scoped_task(id,season_id,category_id,kind,state,assigned_user_id,created_at) VALUES(?,?,?,?,?,?,?)','inspect-task','s','c','INSPECTION','ACTIVE',inspector,at),stmt('INSERT INTO inspection_assignment(task_id,season_id,category_id,team_id) VALUES(?,?,?,?)','inspect-task','s','c','t'),stmt('INSERT INTO role_assignment(id,user_id,role_code,season_id,category_id,task_id,state,created_at,created_by) VALUES(?,?,?,?,?,?,?,?,?)','inspect-grant',inspector,'INSPECTOR','s','c','inspect-task','ACTIVE',at,a),stmt('INSERT INTO role_assignment(id,user_id,role_code,season_id,category_id,state,created_at,created_by) VALUES(?,?,?,?,?,?,?,?)','delivery-grant',delivery,'DELIVERY','s','c','ACTIVE',at,a)]);
+ const i=await service.login('inspector.test',password),d=await service.login('delivery.test',password);if(i.kind!=='ok'||d.kind!=='ok')throw Error();
+ const measurements={widthMm:300,lengthMm:299,heightMm:300,manualWireless:true,safeObserved:true},configDigest='b'.repeat(64);
+ assert.equal(inspect({...measurements,widthMm:301},300).state,'FAIL');
+ const input={taskId:'inspect-task',epochId:'e',expectedRevision:0,configDigest,measurements,sizeLimitMm:300,reasonCode:'INSPECTION_OBSERVED'};
+ await assert.rejects(recordInspection(db,registration.principal,input,'LOCAL'),/NOT_FOUND/);
+ assert.equal((await recordInspection(db,i.principal,input,'LOCAL')).state,'PASS');
+ assert.ok((await roundPrerequisites(db,'t',1,configDigest)).reasons.includes('ENGINEERING_REPORT_REQUIRED'));
+ await addMilestone(db,{seasonId:'s',categoryId:null,ruleVersionId:'r',kind:'ENGINEERING',localWallTime:'2027-03-16T00:00:00',dayRelative:null});
+ const engineering=await recordSubmission(db,d.principal,{teamId:'t',kind:'ENGINEERING',expectedRevision:0,epochId:'e',sourceAt:at,timeProvenance:'MANUAL_EVIDENCE',fileId:file,links:[],evidenceRef:'synthetic-pdf'},'LOCAL');
+ const ver={revisionId:engineering.revisionId,expectedRevision:0,epochId:'e',accessibility:'VALID' as const,boundary:'EXCLUSIVE' as const,reasonCode:'ENGINEERING_REVIEW'};
+ assert.equal((await verifySubmission(db,admin.principal,{...ver,engineeringEvidence:{pagesExcludingCover:2,contentVerified:true}},'LOCAL')).completionCandidate,false);
+ assert.equal((await verifySubmission(db,admin.principal,{...ver,expectedRevision:1,engineeringEvidence:{pagesExcludingCover:3,contentVerified:true}},'LOCAL')).completionCandidate,true);
+ assert.equal((await roundPrerequisites(db,'t',1,configDigest)).eligible,true);
+ const changedDigest='c'.repeat(64);
+ assert.equal((await invalidateInspection(db,i.principal,{taskId:'inspect-task',epochId:'e',expectedRevision:1,configDigest:changedDigest},'LOCAL')).state,'RECHECK_REQUIRED');
+ assert.equal((await roundPrerequisites(db,'t',1,changedDigest)).eligible,false);
+ await recordInspection(db,i.principal,{...input,expectedRevision:2,configDigest:changedDigest},'LOCAL');
+ assert.equal((await roundPrerequisites(db,'t',1,changedDigest)).eligible,true);
  const profile={bio:'Synthetic educational robotics team',organization:'Demo school',links:['https://www.instagram.com/synthetic-test'],groupPhotoId:null};
  await assert.rejects(saveProfileDraft(db,registration.principal,{teamId:'t',epochId:'e',expectedRevision:0,draft:{...profile,bio:'Call 0900000000'}}),/PROFILE_REVIEW_REQUIRED/);
  await saveProfileDraft(db,registration.principal,{teamId:'t',epochId:'e',expectedRevision:0,draft:profile});
