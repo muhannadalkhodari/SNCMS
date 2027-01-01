@@ -47,6 +47,26 @@ export const migrations: readonly Migration[] = [{
     ) STRICT`
   ],
   down: ['DROP TABLE season_current_rule','DROP TABLE authority_epoch','DROP TABLE rule_version','DROP TABLE category','DROP TABLE season']
+},{
+  version: 2, name: 'local-auth-and-sessions',
+  up: [
+    `CREATE TABLE user_account (
+      id TEXT PRIMARY KEY NOT NULL, login TEXT NOT NULL UNIQUE, password_salt TEXT NOT NULL,
+      password_hash TEXT NOT NULL, password_iterations INTEGER NOT NULL CHECK(password_iterations>=600000),
+      state TEXT NOT NULL CHECK(state IN('ACTIVE','DISABLED')),
+      created_at TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1 CHECK(revision>0)
+    ) STRICT`,
+    `CREATE TABLE session (
+      id TEXT PRIMARY KEY NOT NULL, user_id TEXT NOT NULL REFERENCES user_account(id),
+      token_hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, revoked_at TEXT,
+      CHECK(expires_at>created_at)
+    ) STRICT`,
+    `CREATE INDEX session_user ON session(user_id,expires_at)`,
+    `CREATE TABLE login_throttle (
+      login_key TEXT PRIMARY KEY NOT NULL, window_start INTEGER NOT NULL, attempts INTEGER NOT NULL CHECK(attempts>0)
+    ) STRICT`
+  ],
+  down: ['DROP TABLE login_throttle','DROP TABLE session','DROP TABLE user_account']
 }];
 const ledger = `CREATE TABLE IF NOT EXISTS schema_migration (
   version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL

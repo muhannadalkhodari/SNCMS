@@ -1,8 +1,10 @@
 import { Hono } from 'hono';
+import { authRoutes, type AuthOptions } from './auth/http.ts';
 export type RuntimeMode = 'local' | 'worker';
 export interface AppConfig {
   readonly mode: RuntimeMode;
   readonly version: string;
+  readonly auth?: AuthOptions;
 }
 /**
  * Minimal portable transport. No credentials, participant data, or administrative
@@ -20,6 +22,7 @@ export function createApp(config: AppConfig) {
   app.get('/api/v1/health', c =>
     c.json({ service: 'SNCMS', status: 'ok', mode: config.mode, version: config.version })
   );
+  if (config.auth) app.route('/api/v1/auth', authRoutes(config.auth));
   app.notFound(c => c.json({ error: 'NOT_FOUND' }, 404));
   app.onError((_error, c) => c.json({ error: 'INTERNAL_ERROR' }, 500));
   return app;
