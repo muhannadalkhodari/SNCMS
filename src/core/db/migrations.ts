@@ -743,6 +743,17 @@ export const migrations: readonly Migration[] = [{
  ...['paper_review','paper_commit'].flatMap(t=>[`CREATE TRIGGER ${t}_immutable BEFORE UPDATE ON ${t} BEGIN SELECT RAISE(ABORT,'PAPER_REVIEW_IMMUTABLE'); END`,`CREATE TRIGGER ${t}_no_delete BEFORE DELETE ON ${t} BEGIN SELECT RAISE(ABORT,'PAPER_REVIEW_IMMUTABLE'); END`])
  ],
  down:['DROP TABLE paper_commit','DROP TABLE paper_review']
+},{
+ version:32,name:'volunteer-requests-shifts-and-tasks',
+ up:[
+ `CREATE TABLE volunteer_application (id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id), source_ref TEXT NOT NULL, fingerprint TEXT NOT NULL, encrypted_payload TEXT NOT NULL, created_by TEXT NOT NULL REFERENCES user_account(id), created_at TEXT NOT NULL, UNIQUE(season_id,source_ref)) STRICT`,
+ `CREATE TABLE volunteer_review (id TEXT PRIMARY KEY NOT NULL, application_id TEXT NOT NULL REFERENCES volunteer_application(id), revision INTEGER NOT NULL CHECK(revision>0), decision TEXT NOT NULL CHECK(decision IN('ACCEPTED','REJECTED','REVIEW_REQUIRED')), user_id TEXT REFERENCES user_account(id), reviewer_id TEXT NOT NULL REFERENCES user_account(id), reason_code TEXT NOT NULL, created_at TEXT NOT NULL, CHECK((decision='ACCEPTED')=(user_id IS NOT NULL)), UNIQUE(application_id,revision)) STRICT`,
+ `CREATE TABLE volunteer_shift (id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id), category_id TEXT NOT NULL, label TEXT NOT NULL, starts_at TEXT NOT NULL, ends_at TEXT NOT NULL CHECK(ends_at>starts_at), created_by TEXT NOT NULL REFERENCES user_account(id), created_at TEXT NOT NULL, FOREIGN KEY(season_id,category_id) REFERENCES category(season_id,id)) STRICT`,
+ `CREATE TABLE volunteer_assignment (id TEXT PRIMARY KEY NOT NULL, application_id TEXT NOT NULL REFERENCES volunteer_application(id), accepted_review_id TEXT NOT NULL REFERENCES volunteer_review(id), shift_id TEXT NOT NULL REFERENCES volunteer_shift(id), user_id TEXT NOT NULL REFERENCES user_account(id), task_id TEXT NOT NULL UNIQUE REFERENCES scoped_task(id), grant_id TEXT NOT NULL UNIQUE REFERENCES role_assignment(id), task_label TEXT NOT NULL, created_by TEXT NOT NULL REFERENCES user_account(id), created_at TEXT NOT NULL, UNIQUE(application_id,shift_id)) STRICT`,
+ `CREATE TABLE volunteer_event (id TEXT PRIMARY KEY NOT NULL, assignment_id TEXT NOT NULL REFERENCES volunteer_assignment(id), revision INTEGER NOT NULL CHECK(revision>0), kind TEXT NOT NULL CHECK(kind IN('CHECKED_IN','COMPLETED','CANCELLED')), actor_id TEXT NOT NULL REFERENCES user_account(id), recorded_at TEXT NOT NULL, UNIQUE(assignment_id,revision)) STRICT`,
+ ...['volunteer_application','volunteer_review','volunteer_shift','volunteer_assignment','volunteer_event'].flatMap(t=>[`CREATE TRIGGER ${t}_immutable BEFORE UPDATE ON ${t} BEGIN SELECT RAISE(ABORT,'VOLUNTEER_IMMUTABLE'); END`,`CREATE TRIGGER ${t}_no_delete BEFORE DELETE ON ${t} BEGIN SELECT RAISE(ABORT,'VOLUNTEER_IMMUTABLE'); END`])
+ ],
+ down:['DROP TABLE volunteer_event','DROP TABLE volunteer_assignment','DROP TABLE volunteer_shift','DROP TABLE volunteer_review','DROP TABLE volunteer_application']
 }];
 const ledger = `CREATE TABLE IF NOT EXISTS schema_migration (
   version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL

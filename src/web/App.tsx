@@ -1,3 +1,4 @@
+import {VolunteerTask} from './VolunteerDesk.tsx';
 import {deviceVault} from './offline/vault.ts';
 import { useEffect, useState, type FormEvent } from 'react';
 import {Registration} from './Registration.tsx';
@@ -38,7 +39,7 @@ function Login({onLogin}:{onLogin:(account:Account)=>void}){
   </section>
 }
 function OwnTasks({field,ownerId}:{field:boolean;ownerId:string}){
-  const [judgeTask,setJudgeTask]=useState<string|null>(null),[evaluationTask,setEvaluationTask]=useState<string|null>(null);
+  const [judgeTask,setJudgeTask]=useState<string|null>(null),[evaluationTask,setEvaluationTask]=useState<string|null>(null),[volunteerTask,setVolunteerTask]=useState<string|null>(null);
   const [season,setSeason]=useState(''),[tasks,setTasks]=useState<Task[]|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
   async function lookup(e:FormEvent){e.preventDefault();setBusy(true);setError('');setTasks(null);try{
     const data=await request<{tasks:Task[]}>('/auth/tasks?season='+encodeURIComponent(season));setTasks(data.tasks);
@@ -49,7 +50,8 @@ function OwnTasks({field,ownerId}:{field:boolean;ownerId:string}){
     <form className="search" onSubmit={lookup}><div><label htmlFor="season">معرّف الموسم</label><input id="season" dir="ltr" value={season} onChange={e=>setSeason(e.target.value)} pattern="[A-Za-z0-9_-]{1,80}" required maxLength={80}/></div><button type="submit" className="primary" disabled={busy}>{busy?'جارٍ التحميل…':'عرض المهام'}</button></form>
     {error&&<p className="error" role="alert">{error}</p>}
     {tasks?.length===0&&<div className="empty" role="status">لا توجد مهام نشطة مخصصة لك في هذا الموسم.</div>}
-    {tasks&&tasks.length>0&&<ul className="tasks">{tasks.map(task=><li key={task.id}><div><strong>{kinds[task.kind]??'مهمة'}</strong><small>المعرّف: <bdi>{task.id}</bdi></small></div><span className="pill">الإصدار {task.revision}</span>{field&&task.kind==='ROBOTICS'&&<button type="button" className="secondary" onClick={()=>setJudgeTask(task.id)}>فتح بطاقة الحكم</button>}{field&&['RESEARCH','SOCIAL'].includes(task.kind)&&<button type="button" className="secondary" onClick={()=>setEvaluationTask(task.id)}>فتح التقييم</button>}</li>)}</ul>}
+    {tasks&&tasks.length>0&&<ul className="tasks">{tasks.map(task=><li key={task.id}><div><strong>{kinds[task.kind]??'مهمة'}</strong><small>المعرّف: <bdi>{task.id}</bdi></small></div><span className="pill">الإصدار {task.revision}</span>{field&&task.kind==='ROBOTICS'&&<button type="button" className="secondary" onClick={()=>setJudgeTask(task.id)}>فتح بطاقة الحكم</button>}{field&&['RESEARCH','SOCIAL'].includes(task.kind)&&<button type="button" className="secondary" onClick={()=>setEvaluationTask(task.id)}>فتح التقييم</button>}{task.kind==='VOLUNTEER'&&<button type="button" className="secondary" onClick={()=>setVolunteerTask(task.id)}>فتح المهمة</button>}</li>)}</ul>}
+  {volunteerTask&&<VolunteerTask taskId={volunteerTask} onClose={()=>setVolunteerTask(null)}/>}
   {evaluationTask&&<EvaluationCard key={evaluationTask} taskId={evaluationTask} ownerId={ownerId} onClose={()=>setEvaluationTask(null)}/>}
   {judgeTask&&<JudgeCard key={judgeTask} taskId={judgeTask} ownerId={ownerId} onClose={()=>setJudgeTask(null)}/>}
   </section>
@@ -68,6 +70,7 @@ export function App(){
     <header className="topbar"><div className="brand"><Mark/><div><strong dir="ltr">SNCMS</strong><small>تحدي سايبوتس الوطني</small></div></div><Status health={health} failed={failed}/></header>
     <div className="layout">
       <aside className="nav"><div className="nav-heading">مساحة العمل</div><nav aria-label="واجهات النظام">
+        <a href="/volunteers">المتطوعون</a>
         <a href="/paper">التحكيم الورقي</a>
         <a href="/offline">مهام محفوظة</a>
         <a href="/results">نتائج الجمهور</a><a href="/arena">شاشة الحلبة</a>
