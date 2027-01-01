@@ -718,6 +718,14 @@ export const migrations: readonly Migration[] = [{
  `CREATE TRIGGER replica_no_delete BEFORE DELETE ON public_replica BEGIN SELECT RAISE(ABORT,'REPLICA_IMMUTABLE'); END`
  ],
  down:['DROP TABLE public_replica']
+},{
+ version:29,name:'signed-paper-manifests',
+ up:[
+ `CREATE TABLE paper_manifest (id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id), category_id TEXT NOT NULL, attempt_id TEXT NOT NULL REFERENCES round_attempt(id), assignment_id TEXT NOT NULL REFERENCES round_judge_assignment(id), epoch_id TEXT NOT NULL REFERENCES authority_epoch(id), rule_version_id TEXT NOT NULL REFERENCES rule_version(id), draw_id TEXT NOT NULL REFERENCES draw(id), expected_card_revision INTEGER NOT NULL CHECK(expected_card_revision>=0), print_revision INTEGER NOT NULL CHECK(print_revision>0), template_version TEXT NOT NULL, page_count INTEGER NOT NULL CHECK(page_count>0), digest TEXT NOT NULL, issued_by TEXT NOT NULL REFERENCES user_account(id), issued_at TEXT NOT NULL, UNIQUE(assignment_id,print_revision)) STRICT`,
+ `CREATE TABLE paper_page (id TEXT PRIMARY KEY NOT NULL, manifest_id TEXT NOT NULL REFERENCES paper_manifest(id), page_no INTEGER NOT NULL CHECK(page_no>0), kind TEXT NOT NULL, layout_json TEXT NOT NULL CHECK(json_valid(layout_json)), qr_token TEXT NOT NULL UNIQUE, UNIQUE(manifest_id,page_no)) STRICT`,
+ ...['paper_manifest','paper_page'].flatMap(t=>[`CREATE TRIGGER ${t}_immutable BEFORE UPDATE ON ${t} BEGIN SELECT RAISE(ABORT,'PAPER_IMMUTABLE'); END`,`CREATE TRIGGER ${t}_no_delete BEFORE DELETE ON ${t} BEGIN SELECT RAISE(ABORT,'PAPER_IMMUTABLE'); END`])
+ ],
+ down:['DROP TABLE paper_page','DROP TABLE paper_manifest']
 }];
 const ledger = `CREATE TABLE IF NOT EXISTS schema_migration (
   version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL
