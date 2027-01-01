@@ -1,3 +1,4 @@
+import {registerSkillsAttempt,readSkills} from '../robotics/skills.ts';
 import {readReplica} from '../sync/public-replica.ts';
 import {exportCsv,exportXlsx} from '../results/exports.ts';
 import {stageSyntheticPublication,readPublicResult,readArena} from '../results/publication.ts';
@@ -47,6 +48,8 @@ export function evaluationRoutes(options:AuthOptions,runtime:EvaluationRuntime){
  if(!keys.every(str))return c.json({error:'INVALID_REQUEST'},400);
  const scope={seasonId:String(v.seasonId),categoryId:String(v.categoryId),ruleVersionId:String(v.ruleVersionId),epochId:String(v.epochId)},action=c.req.param('action');
  try{
+ if(action==='skills-read'&&Object.keys(v).length===4)return c.json(await readSkills(runtime.db,p,scope,runtime.authority));
+ if(action==='skills-register'&&Object.keys(v).length===6&&['teamId','scheduleSlotId'].every(str))return c.json(await registerSkillsAttempt(runtime.db,p,scope,String(v.teamId),String(v.scheduleSlotId),runtime.authority),201);
  if(action==='stage'&&Object.keys(v).length===5&&Number.isSafeInteger(v.expectedRevision))return c.json(await stageResults(runtime.db,p,scope,runtime.authority,v.expectedRevision as number),201);
  if(action==='approve'&&Object.keys(v).length===9&&['snapshotId','digest','privacyRef','reasonCode'].every(str)&&typeof v.privacyReviewed==='boolean')return c.json(await approveResults(runtime.db,p,scope,runtime.authority,{snapshotId:String(v.snapshotId),digest:String(v.digest),privacyReviewed:v.privacyReviewed,privacyRef:String(v.privacyRef),reasonCode:String(v.reasonCode)}),201);
  if(action==='stage-publication'&&Object.keys(v).length===6&&str('approvalId')&&v.syntheticOnly===true)return c.json(await stageSyntheticPublication(runtime.db,p,scope,runtime.authority,String(v.approvalId),true),201);

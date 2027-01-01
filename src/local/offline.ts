@@ -57,7 +57,7 @@ export async function startOffline(config:OfflineConfig){
    const url=new URL(request.url);if(url.host!==origin.host)return new Response('Invalid host',{status:421});
    if(url.pathname.startsWith('/api/'))return app.fetch(request);
    if(!['GET','HEAD'].includes(request.method))return new Response('Method not allowed',{status:405});
-   const paths=['/','/admin','/judge','/desk','/field','/results','/arena','/offline','/paper','/volunteers'];
+   const paths=['/','/admin','/judge','/desk','/field','/results','/arena','/offline','/paper','/volunteers','/skills'];
    const asset=assets.get(paths.includes(url.pathname)?'/index.html':url.pathname);if(!asset)return new Response('Not found',{status:404});
    return new Response(request.method==='HEAD'?null:asset.data as Uint8Array<ArrayBuffer>,{headers:{'Content-Type':asset.type,'Cache-Control':url.pathname.startsWith('/assets/')?'public, max-age=31536000, immutable':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; connect-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"}});
   };

@@ -754,6 +754,17 @@ export const migrations: readonly Migration[] = [{
  ...['volunteer_application','volunteer_review','volunteer_shift','volunteer_assignment','volunteer_event'].flatMap(t=>[`CREATE TRIGGER ${t}_immutable BEFORE UPDATE ON ${t} BEGIN SELECT RAISE(ABORT,'VOLUNTEER_IMMUTABLE'); END`,`CREATE TRIGGER ${t}_no_delete BEFORE DELETE ON ${t} BEGIN SELECT RAISE(ABORT,'VOLUNTEER_IMMUTABLE'); END`])
  ],
  down:['DROP TABLE volunteer_event','DROP TABLE volunteer_assignment','DROP TABLE volunteer_shift','DROP TABLE volunteer_review','DROP TABLE volunteer_application']
+},{
+ version:33,name:'independent-skills-attempt-entry',
+ up:[
+ `CREATE TABLE skills_entry (id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id), category_id TEXT NOT NULL, team_id TEXT NOT NULL REFERENCES team(id), round_id TEXT NOT NULL UNIQUE REFERENCES round(id), attempt_no INTEGER NOT NULL CHECK(attempt_no IN(1,2)), rule_version_id TEXT NOT NULL REFERENCES rule_version(id), epoch_id TEXT NOT NULL REFERENCES authority_epoch(id), created_by TEXT NOT NULL REFERENCES user_account(id), created_at TEXT NOT NULL, FOREIGN KEY(season_id,category_id) REFERENCES category(season_id,id), UNIQUE(team_id,attempt_no)) STRICT`,
+ `CREATE TRIGGER skills_entry_scope BEFORE INSERT ON skills_entry WHEN NOT EXISTS(SELECT 1 FROM round r JOIN round_slot s ON s.round_id=r.id JOIN team t ON t.id=s.team_id WHERE r.id=NEW.round_id AND r.kind='SKILLS' AND s.slot='SOLO' AND s.count_in_ranking=0 AND s.team_id=NEW.team_id AND r.season_id=NEW.season_id AND r.category_id=NEW.category_id AND t.category_id=NEW.category_id) BEGIN SELECT RAISE(ABORT,'SKILLS_SCOPE'); END`,
+ `CREATE TRIGGER skills_entry_immutable BEFORE UPDATE ON skills_entry BEGIN SELECT RAISE(ABORT,'SKILLS_IMMUTABLE'); END`,
+ `CREATE TRIGGER skills_entry_no_delete BEFORE DELETE ON skills_entry BEGIN SELECT RAISE(ABORT,'SKILLS_IMMUTABLE'); END`,
+ `CREATE TRIGGER counted_skills_forbidden BEFORE INSERT ON round_slot WHEN NEW.count_in_ranking<>0 AND EXISTS(SELECT 1 FROM round WHERE id=NEW.round_id AND kind='SKILLS') BEGIN SELECT RAISE(ABORT,'SKILLS_NOT_GENERAL'); END`,
+ `CREATE TRIGGER counted_skills_update_forbidden BEFORE UPDATE ON round_slot WHEN NEW.count_in_ranking<>0 AND EXISTS(SELECT 1 FROM round WHERE id=NEW.round_id AND kind='SKILLS') BEGIN SELECT RAISE(ABORT,'SKILLS_NOT_GENERAL'); END`
+ ],
+ down:['DROP TRIGGER counted_skills_update_forbidden','DROP TRIGGER counted_skills_forbidden','DROP TABLE skills_entry']
 }];
 const ledger = `CREATE TABLE IF NOT EXISTS schema_migration (
   version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL
