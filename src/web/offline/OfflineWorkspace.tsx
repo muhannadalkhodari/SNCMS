@@ -1,0 +1,10 @@
+import {useState} from 'react';
+import {deviceVault,type OfflineRecord} from './vault.ts';
+import {JudgeCard} from '../JudgeCard.tsx';
+import {EvaluationCard} from '../EvaluationCard.tsx';
+export function OfflineWorkspace(){
+ const [pass,setPass]=useState(''),[rows,setRows]=useState<OfflineRecord[]|null>(null),[selected,setSelected]=useState<OfflineRecord|null>(null),[message,setMessage]=useState('');
+ async function unlock(){try{await deviceVault.unlock(pass);setRows(await deviceVault.list());setMessage('')}catch{setMessage('تعذر الفتح. يجب تجهيز الحافظة من مهمة مصرح بها قبل فقد الاتصال.')}finally{setPass('')}}
+ const close=()=>{setSelected(null);void deviceVault.list().then(setRows).catch(()=>setRows(null))};
+ return <main className="public-main" dir="rtl"><h1>مهامي المحفوظة دون اتصال</h1><div className="notice"><strong>حفظ محلي فقط</strong><span>لا اعتماد على الجهاز؛ الطلبات المعادة تحتاج الحساب والعهدة الصحيحة.</span></div><a href="/judge">العودة إلى تسجيل الدخول والمهام</a>{rows===null?<section className="panel"><label>عبارة المرور المحلية<input type="password" autoComplete="current-password" value={pass} onChange={e=>setPass(e.target.value)}/></label><button className="primary" disabled={pass.length<12} onClick={()=>void unlock()}>فتح الحافظة</button>{message&&<p className="error">{message}</p>}</section>:<><button className="secondary" onClick={()=>{deviceVault.lock();setRows(null);setSelected(null)}}>قفل الحافظة</button>{selected?(selected.kind==='ROBOTICS'?<JudgeCard taskId={selected.taskId} ownerId={selected.ownerId} offlineRecord={selected} onClose={close}/>:<EvaluationCard taskId={selected.taskId} ownerId={selected.ownerId} offlineRecord={selected} onClose={close}/>):<ul>{rows.map(r=><li key={r.kind+r.taskId}><button className="secondary" onClick={()=>setSelected(r)}>{r.kind==='ROBOTICS'?'روبوتيك':'تقييم'} · {r.taskId} · {r.state==='PENDING_ACK'?'لم يصل':r.state==='CONFLICT'?'تعارض يحتاج مراجعة':r.state==='ACKED'?'وصل للخادم':'مسودة محلية'}</button></li>)}</ul>}</>}</main>
+}
