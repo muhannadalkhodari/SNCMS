@@ -1,3 +1,4 @@
+import {exportCsv,exportXlsx} from '../results/exports.ts';
 import {stageSyntheticPublication,readPublicResult,readArena} from '../results/publication.ts';
 import {stageResults,approveResults,closeResults} from '../results/snapshot.ts';
 import {recordConduct,readConduct} from './conduct.ts';
@@ -51,6 +52,12 @@ export function evaluationRoutes(options:AuthOptions,runtime:EvaluationRuntime){
  if(action==='close'&&Object.keys(v).length===6&&['approvalId','reasonCode'].every(str))return c.json(await closeResults(runtime.db,p,scope,runtime.authority,String(v.approvalId),String(v.reasonCode)),201);
  return c.json({error:'INVALID_REQUEST'},400);
  }catch(e){return c.json({error:e instanceof Error&&e.message==='NOT_FOUND'?'NOT_FOUND':'RESULT_REVIEW_REQUIRED'},e instanceof Error&&e.message==='NOT_FOUND'?404:409)}});
+ app.get('/public/export/:format/:season/:category',async c=>{
+ const format=c.req.param('format'),season=c.req.param('season'),category=c.req.param('category');if(!['csv','xlsx'].includes(format)||!/^[-A-Za-z0-9_]{1,80}$/.test(season)||!/^[-A-Za-z0-9_]{1,80}$/.test(category))return c.json({error:'NOT_FOUND'},404);
+ const r=await readPublicResult(runtime.db,season,category);if(!r)return c.json({error:'NOT_RELEASED'},404);
+ const bytes=await (format==='csv'?exportCsv:exportXlsx)(r as import('../results/exports.ts').ExportRelease,season,category);
+ return new Response(bytes as Uint8Array<ArrayBuffer>,{headers:{'Content-Type':format==='csv'?'text/csv; charset=utf-8':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','Content-Disposition':'attachment; filename="sncms-'+season+'-'+category+'-v'+r.revision+'.'+format+'"','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
+ });
  app.get('/public/:view/:season/:category',async c=>{
  const season=c.req.param('season'),category=c.req.param('category'),view=c.req.param('view');if(!/^[A-Za-z0-9_-]{1,80}$/.test(season)||!/^[A-Za-z0-9_-]{1,80}$/.test(category)||!['results','arena'].includes(view))return c.json({error:'NOT_FOUND'},404);
  const value=await (view==='results'?readPublicResult:readArena)(runtime.db,season,category);

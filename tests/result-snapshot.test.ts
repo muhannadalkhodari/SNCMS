@@ -48,6 +48,7 @@ async function scenario(db:Database){
  const api=createApp({mode:'local',version:'test',auth:{service,origin:'http://127.0.0.1:1234',secureCookies:false},evaluation:{db,authority:'LOCAL',syntheticOnly:true}});
  const response=await api.request('/api/v1/evaluation/public/results/s/c');assert.equal(response.status,200);assert.doesNotMatch(await response.text(),/approval_id|input_digest|private|receipt/);
  assert.equal((await api.request('/api/v1/evaluation/public/results/s/other')).status,404);
+ const csv=await api.request('/api/v1/evaluation/public/export/csv/s/c');assert.equal(csv.status,200);assert.match(csv.headers.get('Content-Disposition')??'',/v1.csv/);assert.match(await csv.text(),/78.50/);const xlsx=await api.request('/api/v1/evaluation/public/export/xlsx/s/c');assert.equal(xlsx.status,200);assert.deepEqual([...new Uint8Array(await xlsx.arrayBuffer()).slice(0,4)],[80,75,3,4]);
  assert.ok(await readArena(db,'s','c'));
 
  await assert.rejects(db.batch([stmt('UPDATE result_snapshot SET input_digest=? WHERE id=?','changed',candidate.id)]));
