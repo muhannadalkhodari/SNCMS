@@ -1,3 +1,4 @@
+import {AuthService} from '../src/core/auth/service.ts';import {writeOwnCard,type CardCommand} from '../src/core/robotics/cards.ts';
 import {test} from 'node:test';import assert from 'node:assert/strict';
 import {mkdtemp,rm} from 'node:fs/promises';import {join,resolve} from 'node:path';import {tmpdir} from 'node:os';import {execFileSync} from 'node:child_process';import {createHash,createPublicKey} from 'node:crypto';import {createServer} from 'node:net';import {once} from 'node:events';
 import {startOffline} from '../src/local/offline.ts';import {randomHex} from '../src/core/auth/crypto.ts';import puppeteer from 'puppeteer-core';import chromium from '@sparticuz/chromium';
@@ -18,5 +19,14 @@ test('trusted local HTTPS: encrypted judge task survives offline reload and is n
   assert.ok(stored.length>300);assert.ok(!stored.includes(task));assert.doesNotMatch(stored,/password|demo\.judge|allowedSlots|firstAnimalReleaseMs/);
   await page.setOfflineMode(true);await page.goto(origin+'/offline',{waitUntil:'domcontentloaded'});await page.waitForSelector('input[type=password]');await page.type('input[type=password]',pass);await page.click('button.primary');await page.waitForFunction(id=>Array.from(document.querySelectorAll('li button')).some(b=>b.textContent?.includes(id)),{},task);
   await page.click('li button');await page.waitForSelector('.judge-card');await page.click('.judge-card .save-card');await page.waitForFunction(()=>document.querySelector('.judge-card')?.textContent?.includes('لم يصل للخادم'));assert.equal((await runtime.db.query({sql:'SELECT id FROM judge_card_rev'})).length,0);
+  await page.click('.judge-card .page-head button');await page.waitForSelector('li button');await page.setOfflineMode(false);
+  const auth=await new AuthService(runtime.db).login('demo.judge',pw);if(auth.kind!=='ok')throw Error();
+  await page.setRequestInterception(true);let dropped=false;const onRequest=async(req:import('puppeteer-core').HTTPRequest)=>{if(!dropped&&req.url().endsWith('/card/revisions')&&req.method()==='POST'){dropped=true;const command=JSON.parse(req.postData()!) as CardCommand;await writeOwnCard(runtime!.db,auth.principal,command,'LOCAL');await req.abort();}else await req.continue();};
+  page.on('request',onRequest);await page.click('button.primary');await page.waitForFunction(()=>Array.from(document.querySelectorAll('p[role=status]')).some(p=>p.textContent?.includes('معلق 1')));
+  assert.equal((await runtime.db.query({sql:'SELECT id FROM judge_card_rev'})).length,1);assert.equal(dropped,true);
+  page.off('request',onRequest);await page.setRequestInterception(false);await page.click('button.primary');await page.waitForFunction(()=>Array.from(document.querySelectorAll('p[role=status]')).some(p=>p.textContent?.includes('وصل 1')));
+  assert.equal((await runtime.db.query({sql:'SELECT id FROM judge_card_rev'})).length,1);
+  assert.equal((await runtime.db.query({sql:'SELECT id FROM round_approval'})).length,0);
+
  }finally{await browser?.close();await runtime?.close();await rm(root,{recursive:true,force:true})}
 });

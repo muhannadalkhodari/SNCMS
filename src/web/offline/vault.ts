@@ -1,9 +1,9 @@
 export type OfflineKind='ROBOTICS'|'EVALUATION';
 export type OfflineState='DRAFT'|'PENDING_ACK'|'CONFLICT'|'ACKED';
-export interface OfflineRecord {kind:OfflineKind;taskId:string;ownerId:string;epochId:string;context:unknown;draft:unknown;command:unknown|null;state:OfflineState;updatedAt:string}
+export interface OfflineRecord {kind:OfflineKind;taskId:string;ownerId:string;epochId:string;context:unknown;draft:unknown;command:unknown|null;state:OfflineState;updatedAt:string;ack?:{revision:number;receiptId:string;replayed:boolean};conflictCode?:string}
 type Sealed={iv:string;cipher:string};
 type Meta={id:string;salt:string;check:Sealed};
-export interface VaultStorage{get(key:string):Promise<unknown>;put(key:string,value:unknown):Promise<void>;keys():Promise<string[]>}
+export interface VaultStorage{get(key:string):Promise<unknown>;put(key:string,value:unknown):Promise<void>;keys():Promise<string[]>;compareAndPut?(key:string,expected:unknown,value:unknown):Promise<boolean>}
 const enc=new TextEncoder(),dec=new TextDecoder('utf-8',{fatal:true});
 const hex=(b:Uint8Array)=>Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');
 const raw=(s:string)=>{if(!/^(?:[0-9a-f]{2})+$/.test(s))throw Error('BAD_VAULT');return Uint8Array.from(s.match(/../g)!,v=>parseInt(v,16))};
@@ -26,7 +26,7 @@ export class OfflineVault{
  lock(){this.key=null;this.owner=null;this.meta=null}
  private async slot(kind:OfflineKind,taskId:string){if(!this.meta||!this.key||!this.owner)throw Error('VAULT_LOCKED');return 'r:'+hex(new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(this.meta.id+':'+kind+':'+taskId))))}
  async put(record:OfflineRecord){if(!this.key||!this.owner)throw Error('VAULT_LOCKED');validate(record,this.owner);const slot=await this.slot(record.kind,record.taskId);const prior=await this.storage.get(slot) as Sealed|undefined;if(prior){const p=validate(await unseal(this.key,slot,prior) as OfflineRecord,this.owner);if(['PENDING_ACK','CONFLICT'].includes(p.state)&&(record.state==='DRAFT'||['PENDING_ACK','CONFLICT'].includes(record.state)&&JSON.stringify(p.command)!==JSON.stringify(record.command)))throw Error('PENDING_COMMAND_PROTECTED')}
-  await this.storage.put(slot,await seal(this.key,slot,record));}
+  const sealed=await seal(this.key,slot,record);if(this.storage.compareAndPut){if(!await this.storage.compareAndPut(slot,prior,sealed))throw Error('VAULT_CONCURRENT_WRITE')}else await this.storage.put(slot,sealed);}
  async get(kind:OfflineKind,taskId:string){if(!this.key||!this.owner)throw Error('VAULT_LOCKED');const slot=await this.slot(kind,taskId),value=await this.storage.get(slot) as Sealed|undefined;return value?validate(await unseal(this.key,slot,value) as OfflineRecord,this.owner):null}
  async list(){if(!this.key||!this.owner)throw Error('VAULT_LOCKED');const result:OfflineRecord[]=[];for(const slot of await this.storage.keys()){if(!slot.startsWith('r:'))continue;const value=await this.storage.get(slot) as Sealed;result.push(validate(await unseal(this.key,slot,value) as OfflineRecord,this.owner));}return result.sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt))}
 }
@@ -34,6 +34,7 @@ export function indexedStorage():VaultStorage{
  let dbPromise:Promise<IDBDatabase>|null=null;
  function open(){if(!dbPromise)dbPromise=new Promise((resolve,reject)=>{const req=indexedDB.open('sncms-offline-v1',1);req.onupgradeneeded=()=>req.result.createObjectStore('vault');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)});return dbPromise}
  async function operation<T>(mode:IDBTransactionMode,fn:(store:IDBObjectStore)=>IDBRequest<T>):Promise<T>{const db=await open();return new Promise((resolve,reject)=>{const tx=db.transaction('vault',mode),req=fn(tx.objectStore('vault'));let result:T;req.onsuccess=()=>{result=req.result};tx.oncomplete=()=>resolve(result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error??Error('VAULT_ABORT'))})}
- return {get:key=>operation('readonly',s=>s.get(key)),put:async(key,value)=>{await operation('readwrite',s=>s.put(value,key))},keys:async()=>((await operation('readonly',s=>s.getAllKeys())).filter(k=>typeof k==='string') as string[])};
+ async function compareAndPut(key:string,expected:unknown,value:unknown){const db=await open();return new Promise<boolean>((resolve,reject)=>{let changed=false;const tx=db.transaction('vault','readwrite'),s=tx.objectStore('vault'),r=s.get(key);r.onsuccess=()=>{if(JSON.stringify(r.result)===JSON.stringify(expected)){s.put(value,key);changed=true}};tx.oncomplete=()=>resolve(changed);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error??Error('VAULT_ABORT'))})}
+ return {compareAndPut,get:key=>operation('readonly',s=>s.get(key)),put:async(key,value)=>{await operation('readwrite',s=>s.put(value,key))},keys:async()=>((await operation('readonly',s=>s.getAllKeys())).filter(k=>typeof k==='string') as string[])};
 }
 export const deviceVault=new OfflineVault(indexedStorage());
