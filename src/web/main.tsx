@@ -1,5 +1,9 @@
 import { createRoot } from 'react-dom/client';
 import { App } from './App.tsx';
+import '@fontsource/noto-sans-arabic/400.css';
+import '@fontsource/noto-sans-arabic/700.css';
+import '@fontsource/baloo-bhaijaan-2/700.css';
+import '@fontsource/nunito/900.css';
 import './styles.css';
 const root = document.getElementById('root');
 if (!root) throw new Error('Root element missing');

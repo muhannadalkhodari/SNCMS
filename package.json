@@ -8,23 +8,29 @@
     "build": "vite build",
     "dev:api": "node src/local/server.ts",
     "dev:web": "vite",
-    "dev:worker": "wrangler dev --local"
+    "dev:worker": "wrangler dev --local",
+    "test:ui": "npm run build && node --test tests/responsive.ui.ts"
   },
   "license": "UNLICENSED",
   "type": "module",
   "private": true,
   "dependencies": {
+    "@fontsource/baloo-bhaijaan-2": "6.0.2",
+    "@fontsource/noto-sans-arabic": "6.0.1",
+    "@fontsource/nunito": "6.0.2",
     "@hono/node-server": "2.2.0",
     "hono": "5.0.7",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
+    "@sparticuz/chromium": "158.0.1",
     "@types/node": "26.6.12",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "esbuild": "0.28.2",
     "miniflare": "5.20261217.1",
+    "puppeteer-core": "26.3.0",
     "typescript": "7.1.2",
     "vite": "8.4.6",
     "wrangler": "4.177.0"
