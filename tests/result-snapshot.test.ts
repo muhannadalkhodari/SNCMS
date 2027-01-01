@@ -1,8 +1,9 @@
+import {publicProjection,stageSyntheticPublication,readPublicResult,readArena} from '../src/core/results/publication.ts';import {createApp} from '../src/core/app.ts';
 import {test} from 'node:test';import assert from 'node:assert/strict';
 import {SqliteDatabase} from '../src/local/db/sqlite.ts';import {migrate} from '../src/core/db/migrations.ts';import {stmt,type Database,type Statement} from '../src/core/db/port.ts';
 import {randomHex} from '../src/core/auth/crypto.ts';import {provisionUser,AuthService} from '../src/core/auth/service.ts';import {stageResults,approveResults,closeResults,collectResults} from '../src/core/results/snapshot.ts';import {Miniflare} from 'miniflare';import {D1DatabaseAdapter,type D1Binding} from '../src/worker/db/d1.ts';
 async function scenario(db:Database){
- await migrate(db);const now=new Date(),at=now.toISOString(),pw=randomHex(16),admin=await provisionUser(db,'result.admin',pw),compiler=await provisionUser(db,'result.compiler',pw),service=new AuthService(db),s={seasonId:'s',categoryId:'c',ruleVersionId:'r',epochId:'e'},decision={shortageAccepted:true,awardShortagesAccepted:['OVERALL','ROBOTICS','RESEARCH','SOCIAL'],decisionRef:'synthetic_committee',reasonCode:'SYNTHETIC_SHORTAGE'};
+ await migrate(db);const now=new Date(),at=now.toISOString(),pw=randomHex(16),admin=await provisionUser(db,'result.admin',pw),compiler=await provisionUser(db,'result.compiler',pw),publisher=await provisionUser(db,'result.publisher',pw),service=new AuthService(db),s={seasonId:'s',categoryId:'c',ruleVersionId:'r',epochId:'e'},decision={shortageAccepted:true,awardShortagesAccepted:['OVERALL','ROBOTICS','RESEARCH','SOCIAL'],decisionRef:'synthetic_committee',reasonCode:'SYNTHETIC_SHORTAGE'};
  const ops:Statement[]=[
  stmt('INSERT INTO season(id,slug,title,status,timezone,created_at) VALUES(?,?,?,?,?,?)','s','fixture','Synthetic','DRAFT','UTC',at),
  stmt('INSERT INTO category(id,season_id,code,label,min_roster,max_roster,max_round_score,age_rule,grade_rule,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)','c','s','SCHOOL','Fixture',3,6,200,'test','test',at),
@@ -11,6 +12,7 @@ async function scenario(db:Database){
  stmt('INSERT INTO authority_epoch(id,season_id,epoch_no,authority,state,started_at) VALUES(?,?,?,?,?,?)','e','s',1,'LOCAL','ACTIVE',at),
  stmt('INSERT INTO role_assignment(id,user_id,role_code,season_id,category_id,state,created_at,created_by) VALUES(?,?,?,?,?,?,?,?)','ga',admin,'SEASON_ADMIN','s','c','ACTIVE',at,admin),
  stmt('INSERT INTO role_assignment(id,user_id,role_code,season_id,category_id,state,created_at,created_by) VALUES(?,?,?,?,?,?,?,?)','gc',compiler,'RESULTS','s','c','ACTIVE',at,admin),
+ stmt('INSERT INTO role_assignment(id,user_id,role_code,season_id,category_id,state,created_at,created_by) VALUES(?,?,?,?,?,?,?,?)','gp',publisher,'PUBLISHER','s','c','ACTIVE',at,admin),
  ...['DAY2_END','DAY1_END','SOCIAL_C1','SOCIAL_C2'].map((kind,i)=>stmt('INSERT INTO milestone(id,season_id,category_id,rule_version_id,kind,at_utc,created_at) VALUES(?,?,?,?,?,?,?)','m'+i,'s',null,'r',kind,new Date(now.getTime()-1000).toISOString(),at)),
  stmt("INSERT INTO team(id,season_id,category_id,team_code,initial_name,match_key,expected_size,registration_status,roster_status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",'t','s','c','T-TEST','Synthetic Team','test',3,'ACCEPTED','LOCKED',at),
  ...['RESEARCH_PARTIAL','SOCIAL_COUNT'].map((phase,i)=>stmt('INSERT INTO phase_announcement VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)','phase'+i,'s','c','r',phase,1,'digest','[]',new Date(now.getTime()-7200000).toISOString(),new Date(now.getTime()-3600000).toISOString(),'e',admin,at)),
@@ -29,15 +31,27 @@ async function scenario(db:Database){
   if(department)ops.push(stmt('INSERT INTO evaluation_approval(id,season_id,category_id,team_id,department,component,rule_version_id,revision,input_digest,score_n,score_d,approver_id,reason_code,created_at,submission_rev_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)','eval'+kind,'s','c','t',department,component,'r',1,'digest',mark,'1',admin,'TEST',at,'rev'+kind));
  }
  ops.push(stmt('INSERT INTO evaluation_approval(id,season_id,category_id,team_id,department,component,rule_version_id,revision,input_digest,score_n,score_d,approver_id,reason_code,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)','discussion','s','c','t','RESEARCH','DISCUSSION','r',1,'digest','40','1',admin,'TEST',at));
- await db.batch(ops);const a=await service.login('result.admin',pw),b=await service.login('result.compiler',pw);if(a.kind!=='ok'||b.kind!=='ok')throw Error();
+ await db.batch(ops);const a=await service.login('result.admin',pw),b=await service.login('result.compiler',pw);const pp=await service.login('result.publisher',pw);if(a.kind!=='ok'||b.kind!=='ok'||pp.kind!=='ok')throw Error();
  const candidate=await stageResults(db,b.principal,s,'LOCAL',0,now);assert.deepEqual(candidate.review,[]);assert.equal(candidate.projection.teams[0]?.overall,'78.50');assert.equal(candidate.projection.awards.length,4);assert.equal(candidate.projection.camp.length,1);assert.doesNotMatch(JSON.stringify(candidate.projection),/submission_rev|verification_id|score_n|evidence_ref/);
  const approval={snapshotId:candidate.id,digest:candidate.digest,privacyReviewed:true,privacyRef:'fixture_review',reasonCode:'TEST_APPROVAL'};
  await assert.rejects(approveResults(db,b.principal,s,'LOCAL',approval,now),/NOT_FOUND/);
  await assert.rejects(approveResults(db,a.principal,s,'LOCAL',{...approval,privacyReviewed:false},now),/PRIVACY/);
  const approved=await approveResults(db,a.principal,s,'LOCAL',approval,now);assert.equal(approved.revision,1);
+ assert.equal(await readPublicResult(db,'s','c'),null);
+ await assert.rejects(stageSyntheticPublication(db,pp.principal,s,'LOCAL',approved.id,true,now),/APPROVAL_REQUIRED/);
  await closeResults(db,a.principal,s,'LOCAL',approved.id,'TEST_CLOSURE',now);
+ await assert.rejects(stageSyntheticPublication(db,pp.principal,s,'LOCAL',approved.id,false,now),/NOT_FOUND/);
+ await assert.rejects(stageSyntheticPublication(db,a.principal,s,'LOCAL',approved.id,true,now),/NOT_FOUND/);
+ const release=await stageSyntheticPublication(db,pp.principal,s,'LOCAL',approved.id,true,now);assert.equal(release.projection.teams[0]?.overall,'78.50');
+ const publicResult=await readPublicResult(db,'s','c');assert.equal(publicResult?.revision,1);
+ const dirty={...candidate.projection,privatePhone:'00000000',teams:candidate.projection.teams.map(t=>({...t,secret:'private'}))};assert.doesNotMatch(JSON.stringify(publicProjection(dirty)),/private|secret|00000000/);
+ const api=createApp({mode:'local',version:'test',auth:{service,origin:'http://127.0.0.1:1234',secureCookies:false},evaluation:{db,authority:'LOCAL',syntheticOnly:true}});
+ const response=await api.request('/api/v1/evaluation/public/results/s/c');assert.equal(response.status,200);assert.doesNotMatch(await response.text(),/approval_id|input_digest|private|receipt/);
+ assert.equal((await api.request('/api/v1/evaluation/public/results/s/other')).status,404);
+ assert.ok(await readArena(db,'s','c'));
+
  await assert.rejects(db.batch([stmt('UPDATE result_snapshot SET input_digest=? WHERE id=?','changed',candidate.id)]));
- const next=await stageResults(db,b.principal,s,'LOCAL',1,now);assert.equal(next.revision,2);
+ const next=await stageResults(db,b.principal,s,'LOCAL',1,now);assert.equal(next.revision,2);assert.equal((await readPublicResult(db,'s','c'))?.revision,1);
  await db.batch([stmt('UPDATE team SET final_name=?,revision=2 WHERE id=?','Synthetic Changed','t')]);
  await assert.rejects(approveResults(db,a.principal,s,'LOCAL',{...approval,snapshotId:next.id,digest:next.digest},now),/STALE_RESULT_INPUT/);
  assert.equal((await db.query(stmt('SELECT id FROM result_approval'))).length,1);

@@ -1,3 +1,4 @@
+import type {EvaluationRuntime} from '../core/evaluation/http.ts';
 import { serve } from '@hono/node-server';
 import { createApp } from '../core/app.ts';
 import { SqliteDatabase } from './db/sqlite.ts';
@@ -10,11 +11,11 @@ const port=Number(process.env.PORT??'8787');
 if(!Number.isInteger(port)||port<1||port>65535)throw new Error('Invalid port');
 const path=process.env.SNCMS_DB_PATH,origin=process.env.SNCMS_AUTH_ORIGIN;
 const demo=process.env.SNCMS_SYNTHETIC_DEMO==='1';
-let auth,registration,robotics:RoboticsRuntime|undefined;
+let auth,registration,robotics:RoboticsRuntime|undefined,evaluation:EvaluationRuntime|undefined;
 if(demo){
   if(path||!origin||!process.env.SNCMS_DEMO_PASSWORD)throw new Error('Synthetic demo requires no persistent DB, origin and protected demo password');
   const runtime=await createDemoRuntime(process.env.SNCMS_DEMO_PASSWORD);
-  auth={service:runtime.authService,origin,secureCookies:origin.startsWith('https:')};registration=runtime.registration;
+  auth={service:runtime.authService,origin,secureCookies:origin.startsWith('https:')};registration=runtime.registration;evaluation={db:runtime.db,authority:'LOCAL',syntheticOnly:true};
   if(process.env.SNCMS_ROBOTICS_DEMO==='1'){await seedSyntheticRound(runtime.db,process.env.SNCMS_DEMO_PASSWORD);robotics={db:runtime.db,authority:'LOCAL',syntheticOnly:true};}
 }else if(Boolean(path)!==Boolean(origin))throw new Error('DB path and auth origin must both be configured');
 else if(path&&origin){
@@ -23,5 +24,5 @@ else if(path&&origin){
   auth={service:new AuthService(db),origin,secureCookies:origin.startsWith('https:')};
 }
 // Loopback-only development server. LAN service/TLS needs later acceptance checks.
-const app=createApp({mode:'local',version:'0.1.0',...(auth?{auth}:{}),...(registration?{registration}:{}),...(robotics?{robotics}:{})});
+const app=createApp({mode:'local',version:'0.1.0',...(auth?{auth}:{}),...(registration?{registration}:{}),...(robotics?{robotics}:{}),...(evaluation?{evaluation}:{})});
 serve({fetch:app.fetch,hostname:'127.0.0.1',port},info=>console.log('SNCMS local test server on 127.0.0.1:'+info.port));

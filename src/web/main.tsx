@@ -1,3 +1,4 @@
+import {PublicResults} from './PublicResults.tsx';
 import { createRoot } from 'react-dom/client';
 import { App } from './App.tsx';
 import '@fontsource/noto-sans-arabic/400.css';
@@ -7,4 +8,4 @@ import '@fontsource/nunito/900.css';
 import './styles.css';
 const root = document.getElementById('root');
 if (!root) throw new Error('Root element missing');
-createRoot(root).render(<App />);
+createRoot(root).render(location.pathname==='/results'?<PublicResults/>:location.pathname==='/arena'?<PublicResults arena/>:<App />);

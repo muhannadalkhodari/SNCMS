@@ -670,6 +670,14 @@ export const migrations: readonly Migration[] = [{
  ...['result_snapshot','result_approval','result_closure'].flatMap(t=>[`CREATE TRIGGER ${t}_immutable BEFORE UPDATE ON ${t} BEGIN SELECT RAISE(ABORT,'RESULT_IMMUTABLE'); END`,`CREATE TRIGGER ${t}_no_delete BEFORE DELETE ON ${t} BEGIN SELECT RAISE(ABORT,'RESULT_IMMUTABLE'); END`])
  ],
  down:['DROP TABLE result_closure','DROP TABLE result_approval','DROP TABLE result_snapshot']
+},{
+ version:26,name:'staged-public-result-release',
+ up:[
+ `CREATE TABLE result_publication (id TEXT PRIMARY KEY NOT NULL, snapshot_id TEXT NOT NULL UNIQUE REFERENCES result_snapshot(id), approval_id TEXT NOT NULL UNIQUE REFERENCES result_approval(id), release_digest TEXT NOT NULL, projection_json TEXT NOT NULL CHECK(json_valid(projection_json)), staged_by TEXT NOT NULL REFERENCES user_account(id), staged_at TEXT NOT NULL, synthetic_only INTEGER NOT NULL CHECK(synthetic_only=1)) STRICT`,
+ `CREATE TRIGGER publication_immutable BEFORE UPDATE ON result_publication BEGIN SELECT RAISE(ABORT,'PUBLICATION_IMMUTABLE'); END`,
+ `CREATE TRIGGER publication_no_delete BEFORE DELETE ON result_publication BEGIN SELECT RAISE(ABORT,'PUBLICATION_IMMUTABLE'); END`
+ ],
+ down:['DROP TABLE result_publication']
 }];
 const ledger = `CREATE TABLE IF NOT EXISTS schema_migration (
   version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL

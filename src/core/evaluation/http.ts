@@ -1,3 +1,4 @@
+import {stageSyntheticPublication,readPublicResult,readArena} from '../results/publication.ts';
 import {stageResults,approveResults,closeResults} from '../results/snapshot.ts';
 import {recordConduct,readConduct} from './conduct.ts';
 import {receiveAppeal,decideAppeal,stageRoundAnnouncement} from './appeals.ts';import {stageResearchPartial,stageSocialCount} from './phases.ts';
@@ -46,8 +47,14 @@ export function evaluationRoutes(options:AuthOptions,runtime:EvaluationRuntime){
  try{
  if(action==='stage'&&Object.keys(v).length===5&&Number.isSafeInteger(v.expectedRevision))return c.json(await stageResults(runtime.db,p,scope,runtime.authority,v.expectedRevision as number),201);
  if(action==='approve'&&Object.keys(v).length===9&&['snapshotId','digest','privacyRef','reasonCode'].every(str)&&typeof v.privacyReviewed==='boolean')return c.json(await approveResults(runtime.db,p,scope,runtime.authority,{snapshotId:String(v.snapshotId),digest:String(v.digest),privacyReviewed:v.privacyReviewed,privacyRef:String(v.privacyRef),reasonCode:String(v.reasonCode)}),201);
+ if(action==='stage-publication'&&Object.keys(v).length===6&&str('approvalId')&&v.syntheticOnly===true)return c.json(await stageSyntheticPublication(runtime.db,p,scope,runtime.authority,String(v.approvalId),true),201);
  if(action==='close'&&Object.keys(v).length===6&&['approvalId','reasonCode'].every(str))return c.json(await closeResults(runtime.db,p,scope,runtime.authority,String(v.approvalId),String(v.reasonCode)),201);
  return c.json({error:'INVALID_REQUEST'},400);
  }catch(e){return c.json({error:e instanceof Error&&e.message==='NOT_FOUND'?'NOT_FOUND':'RESULT_REVIEW_REQUIRED'},e instanceof Error&&e.message==='NOT_FOUND'?404:409)}});
+ app.get('/public/:view/:season/:category',async c=>{
+ const season=c.req.param('season'),category=c.req.param('category'),view=c.req.param('view');if(!/^[A-Za-z0-9_-]{1,80}$/.test(season)||!/^[A-Za-z0-9_-]{1,80}$/.test(category)||!['results','arena'].includes(view))return c.json({error:'NOT_FOUND'},404);
+ const value=await (view==='results'?readPublicResult:readArena)(runtime.db,season,category);
+ return value?c.json(value):c.json({error:'NOT_RELEASED'},404);
+ });
  return app;
 }
