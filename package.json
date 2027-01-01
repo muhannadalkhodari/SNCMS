@@ -1,0 +1,35 @@
+{
+  "name": "sncms",
+  "version": "0.1.0",
+  "description": "SyBots National Challenge Management System — private foundation",
+  "scripts": {
+    "test": "node --test tests/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "build": "vite build",
+    "dev:api": "node src/local/server.ts",
+    "dev:web": "vite",
+    "dev:worker": "wrangler dev --local"
+  },
+  "license": "UNLICENSED",
+  "type": "module",
+  "private": true,
+  "dependencies": {
+    "@hono/node-server": "2.2.0",
+    "hono": "5.0.7",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "esbuild": "0.28.2",
+    "miniflare": "5.20261217.1",
+    "typescript": "7.1.2",
+    "vite": "8.4.6",
+    "wrangler": "4.177.0"
+  },
+  "engines": {
+    "node": ">=24 <25"
+  }
+}

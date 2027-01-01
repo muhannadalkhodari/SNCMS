@@ -1,0 +1,17 @@
+node_modules/
+npm-cache/
+dist/
+.wrangler/
+.local/
+coverage/
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+*.log
+*.pem
+*.key
+.DS_Store

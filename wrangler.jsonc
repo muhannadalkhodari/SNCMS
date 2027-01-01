@@ -1,0 +1,7 @@
+{
+  "name": "sncms-dev",
+  "main": "src/worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./dist/web", "run_worker_first": ["/api/*"] },
+  "observability": { "enabled": false }
+}

@@ -1,0 +1,11 @@
+*{box-sizing:border-box}
+html{color:#142930;background:#edf2f4;font:16px/1.8 "Noto Sans Arabic",Arial,sans-serif}
+body{margin:0}
+main{max-width:800px;margin:auto;padding:16px}
+header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-block:8px 18px}
+.brand{letter-spacing:.08em;font-size:1.5rem;font-weight:900;direction:ltr}
+.badge{font-size:.8rem;background:#e4edce;color:#315100;border:1px solid #b3d382;padding:.4rem .7rem;border-radius:99px}
+.card{padding:clamp(16px,5vw,32px);background:white;border:1px solid #d3dfe3;border-radius:14px;border-inline-start:5px solid #FBA705;box-shadow:0 5px 20px #1429300d;overflow-wrap:anywhere}
+h1{font-size:clamp(1.35rem,4vw,1.85rem);line-height:1.45}
+h2{font-size:1.1rem}
+.warning{background:#fff3d9;border-radius:8px;padding:12px;color:#724500}

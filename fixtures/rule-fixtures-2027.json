@@ -1,0 +1,21 @@
+{
+  "version":"SNC2027-v1.0-verified-2027-01-01",
+  "syntheticOnly":true,
+  "maxRound":{"SCHOOL":200,"UNI":250},
+  "normalSeconds":150,"fastMs":30000,"skillsSeconds":240,"skillsFastMs":60000,
+  "draw":{"sea":{"S1":[75,125],"S2":[75,325],"S3":[75,525],"S4":[75,725],"S5":[75,925]},"forest":{"F1":[275,125],"F2":[875,125],"F3":[275,325],"F4":[475,325],"F5":[675,325],"F6":[875,325],"F7":[275,525],"F8":[475,525],"F9":[675,525],"F10":[875,525]},"river":{"R1":[1275,125],"R2":[1275,325],"R3":[1875,525],"R4":[1675,725],"R5":[1875,725],"R6":[1875,925],"R7":[2075,925]},"summit":{"M1":[575,75],"heightMm":120},"combinations":12600},
+  "scoreFixtures":[
+    {"id":"guide-p14-school","category":"SCHOOL","shared":{"animalNet":28,"balance":25,"fast":25,"wasteAtRelease":0},"A":{"clean":3,"return":10,"prevention":0,"penalties":0},"B":{"clean":3,"return":10,"prevention":0,"penalties":0},"expected":[94,94]},
+    {"id":"guide-p14-uni","category":"UNI","shared":{"animalNet":38,"balance":25,"fast":25,"wasteAtRelease":0},"A":{"clean":3,"return":10,"prevention":20,"penalties":0},"B":{"clean":3,"return":10,"prevention":0,"penalties":0},"expected":[124,104]},
+    {"id":"guide-p22-one","category":"SCHOOL","shared":{"animalNet":21,"balance":25,"fast":25,"wasteAtRelease":0},"A":{"clean":3,"return":10,"prevention":0,"penalties":0},"B":{"clean":3,"return":4,"prevention":0,"penalties":1},"expected":[87,80]},
+    {"id":"guide-p22-two","category":"SCHOOL","shared":{"animalNet":16,"balance":0,"fast":0,"wasteAtRelease":1},"A":{"clean":3,"return":10,"prevention":0,"penalties":0},"B":{"clean":2,"return":4,"prevention":0,"penalties":1},"expected":[29,20]},
+    {"id":"guide-p23","category":"SCHOOL","draw":["F2","F5","F9","S3","R1","R6"],"shared":{"firstAnimalReleaseMs":36000,"lastCleanupReleaseMs":48000,"animalNet":28,"balance":25,"fast":0,"wasteAtRelease":1},"A":{"clean":3,"return":10,"prevention":0,"penalties":0},"B":{"clean":3,"return":4,"prevention":0,"penalties":1},"expected":[66,59]},
+    {"id":"negative-floor","category":"SCHOOL","shared":{"animalNet":-5,"balance":0,"fast":0,"wasteAtRelease":0},"A":{"clean":0,"return":0,"prevention":0,"penalties":5},"B":{"clean":0,"return":0,"prevention":0,"penalties":0},"expected":[0,0]}
+  ],
+  "fastBoundary":[{"lastReleaseMs":30000,"verifiedAll":true,"bonus":25},{"lastReleaseMs":30001,"verifiedAll":true,"bonus":0},{"lastReleaseMs":30000,"verifiedAll":false,"bonus":0}],
+  "normalization":[{"category":"SCHOOL","rounds":[160,150,140,110],"expected":75},{"category":"UNI","rounds":[220,200,180,120],"expected":80}],
+  "overall":{"robotics":75,"research":90,"social":70,"expectedDecimal":"78.50"},
+  "reconciliation":[{"case":"identical A/B current same attempt","expected":"MATCHED"},{"case":"same total but differing shared raw fields","expected":"CONFLICT"},{"case":"missing card","expected":"PENDING"},{"case":"old attempt","expected":"REJECTED"},{"case":"single card complete both slots","expected":"MATCHED"},{"case":"same command UUID different payload","expected":"CONFLICT"},{"case":"same UUID same payload","expected":"SAME_RECEIPT"}],
+  "rankingReview":[{"case":"three played and missing fourth affects tie","expected":"REVIEW_REQUIRED"},{"case":"exact marks tie; policy unset","expected":"REVIEW_REQUIRED"}],
+  "social":{"rubric":[7,3,7,5,3],"researchExample":{"scores":[6,3,4,5,3],"expected":21},"lateExamples":[{"challenge":"C1","secondsAfterCutoff":86399,"score":3,"expected":0,"completion":true},{"challenge":"C1","secondsAfterCutoff":86400,"withinCatchup":true,"score":23,"expected":0,"completion":true},{"challenge":"C3","secondsAfterCutoff":1,"score":25,"expected":0,"completion":false}]}
+}
