@@ -1,7 +1,8 @@
+import {signPublicPacket,importPublicPacket,readReplica} from '../src/core/sync/public-replica.ts';
 import {publicProjection,stageSyntheticPublication,readPublicResult,readArena} from '../src/core/results/publication.ts';import {createApp} from '../src/core/app.ts';
 import {test} from 'node:test';import assert from 'node:assert/strict';
 import {SqliteDatabase} from '../src/local/db/sqlite.ts';import {migrate} from '../src/core/db/migrations.ts';import {stmt,type Database,type Statement} from '../src/core/db/port.ts';
-import {randomHex} from '../src/core/auth/crypto.ts';import {provisionUser,AuthService} from '../src/core/auth/service.ts';import {stageResults,approveResults,closeResults,collectResults} from '../src/core/results/snapshot.ts';import {Miniflare} from 'miniflare';import {D1DatabaseAdapter,type D1Binding} from '../src/worker/db/d1.ts';
+import {randomHex,hex} from '../src/core/auth/crypto.ts';import {provisionUser,AuthService} from '../src/core/auth/service.ts';import {stageResults,approveResults,closeResults,collectResults} from '../src/core/results/snapshot.ts';import {Miniflare} from 'miniflare';import {D1DatabaseAdapter,type D1Binding} from '../src/worker/db/d1.ts';
 async function scenario(db:Database){
  await migrate(db);const now=new Date(),at=now.toISOString(),pw=randomHex(16),admin=await provisionUser(db,'result.admin',pw),compiler=await provisionUser(db,'result.compiler',pw),publisher=await provisionUser(db,'result.publisher',pw),service=new AuthService(db),s={seasonId:'s',categoryId:'c',ruleVersionId:'r',epochId:'e'},decision={shortageAccepted:true,awardShortagesAccepted:['OVERALL','ROBOTICS','RESEARCH','SOCIAL'],decisionRef:'synthetic_committee',reasonCode:'SYNTHETIC_SHORTAGE'};
  const ops:Statement[]=[
@@ -44,11 +45,23 @@ async function scenario(db:Database){
  await assert.rejects(stageSyntheticPublication(db,a.principal,s,'LOCAL',approved.id,true,now),/NOT_FOUND/);
  const release=await stageSyntheticPublication(db,pp.principal,s,'LOCAL',approved.id,true,now);assert.equal(release.projection.teams[0]?.overall,'78.50');
  const publicResult=await readPublicResult(db,'s','c');assert.equal(publicResult?.revision,1);
+ const signing=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},false,['sign','verify']),packet=await signPublicPacket(db,'s','c',signing.privateKey);
+ assert.doesNotMatch(JSON.stringify(packet),/password_hash|submission_rev|evidence_ref|actor_id|approval_id/);
+ await assert.rejects(importPublicPacket(db,{...packet,packet:{...packet.packet,revision:9}},signing.publicKey),/SIGNATURE/);
+ assert.equal((await importPublicPacket(db,packet,signing.publicKey)).replayed,false);assert.equal((await importPublicPacket(db,packet,signing.publicKey)).replayed,true);
+ assert.equal((await readReplica(db,'s','c'))?.projection.teams[0]?.overall,'78.50');
+ const sign=async(p:typeof packet.packet)=>({packet:p,signature:hex(new Uint8Array(await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},signing.privateKey,new TextEncoder().encode(JSON.stringify(p)))))});
+ await assert.rejects(importPublicPacket(db,await sign({...packet.packet,sourceEpochNo:2}),signing.publicKey),/CONFLICT/);
+ const newPacket=await sign({...packet.packet,revision:2,sourceEpochNo:2});await importPublicPacket(db,newPacket,signing.publicKey);
+ await assert.rejects(importPublicPacket(db,packet,signing.publicKey),/STALE/);
+
+ const mirror=new SqliteDatabase(':memory:');try{await migrate(mirror);await importPublicPacket(mirror,packet,signing.publicKey);assert.equal((await mirror.query(stmt('SELECT id FROM user_account'))).length,0);assert.equal((await mirror.query(stmt('SELECT id FROM team'))).length,0);assert.ok(await readReplica(mirror,'s','c'))}finally{mirror.close()}
+
  const dirty={...candidate.projection,privatePhone:'00000000',teams:candidate.projection.teams.map(t=>({...t,secret:'private'}))};assert.doesNotMatch(JSON.stringify(publicProjection(dirty)),/private|secret|00000000/);
  const api=createApp({mode:'local',version:'test',auth:{service,origin:'http://127.0.0.1:1234',secureCookies:false},evaluation:{db,authority:'LOCAL',syntheticOnly:true}});
  const response=await api.request('/api/v1/evaluation/public/results/s/c');assert.equal(response.status,200);assert.doesNotMatch(await response.text(),/approval_id|input_digest|private|receipt/);
  assert.equal((await api.request('/api/v1/evaluation/public/results/s/other')).status,404);
- const csv=await api.request('/api/v1/evaluation/public/export/csv/s/c');assert.equal(csv.status,200);assert.match(csv.headers.get('Content-Disposition')??'',/v1.csv/);assert.match(await csv.text(),/78.50/);const xlsx=await api.request('/api/v1/evaluation/public/export/xlsx/s/c');assert.equal(xlsx.status,200);assert.deepEqual([...new Uint8Array(await xlsx.arrayBuffer()).slice(0,4)],[80,75,3,4]);
+ const csv=await api.request('/api/v1/evaluation/public/export/csv/s/c');assert.equal(csv.status,200);assert.match(csv.headers.get('Content-Disposition')??'',/v2.csv/);assert.match(await csv.text(),/78.50/);const xlsx=await api.request('/api/v1/evaluation/public/export/xlsx/s/c');assert.equal(xlsx.status,200);assert.deepEqual([...new Uint8Array(await xlsx.arrayBuffer()).slice(0,4)],[80,75,3,4]);
  assert.ok(await readArena(db,'s','c'));
 
  await assert.rejects(db.batch([stmt('UPDATE result_snapshot SET input_digest=? WHERE id=?','changed',candidate.id)]));

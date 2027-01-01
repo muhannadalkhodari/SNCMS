@@ -1,3 +1,4 @@
+import {reconcileReturn} from '../src/core/sync/reconcile.ts';
 import {test} from 'node:test';import assert from 'node:assert/strict';import {migrate} from '../src/core/db/migrations.ts';import {stmt,type Database} from '../src/core/db/port.ts';import {SqliteDatabase} from '../src/local/db/sqlite.ts';import {seedSyntheticRound} from '../src/local/robotics-demo.ts';import {provisionUser,AuthService} from '../src/core/auth/service.ts';import {randomHex} from '../src/core/auth/crypto.ts';import {freezeAuthority,sealHandoff,acceptHandoff} from '../src/core/sync/authority.ts';import {readOwnCard,writeOwnCard,type CardCommand} from '../src/core/robotics/cards.ts';import {Miniflare} from 'miniflare';import {D1DatabaseAdapter,type D1Binding} from '../src/worker/db/d1.ts';
 async function scenario(source:Database,target:Database){
  await migrate(source);await migrate(target);const pw=randomHex(16),f=await seedSyntheticRound(source,pw,'SINGLE','RUNNING'),sys=await provisionUser(source,'demo.sys',pw),at=new Date().toISOString();
@@ -26,6 +27,17 @@ async function scenario(source:Database,target:Database){
  assert.equal((await target.query(stmt('SELECT id FROM judge_card_rev'))).length,1);
  assert.equal((await target.query(stmt('SELECT id FROM session'))).length,0);
  const nextAuth=new AuthService(target);assert.equal((await nextAuth.login('demo.judge',pw)).kind,'ok');
+ const sysLogin=await nextAuth.login('demo.sys',pw);if(sysLogin.kind!=='ok')throw Error();
+ const returned=await freezeAuthority(target,sysLogin.principal,{seasonId:f.season,epochId:frozen.nextEpochId,source:'CLOUD',target:'LOCAL',decisionRef:'test_return'});
+ const packet=await sealHandoff(target,sysLogin.principal,returned.id,key,pair.privateKey),staging=new SqliteDatabase(':memory:');
+ try{await migrate(staging);await acceptHandoff(staging,packet,'LOCAL',key,pair.publicKey);
+  const report=await reconcileReturn(source,staging,f.season,returned.nextEpochId);assert.equal(report.nextEpoch,3);assert.equal(report.counts.judge_card_rev?.prior,1);assert.equal(report.counts.judge_card_rev?.returned,1);
+  await assert.rejects(reconcileReturn(source,staging,f.season,'wrong'),/EPOCH/);
+  await staging.batch([stmt("UPDATE team SET initial_name='Synthetic changed without revision' WHERE id='demo-robo-a'")]);
+  await assert.rejects(reconcileReturn(source,staging,f.season,returned.nextEpochId),/SAME_REVISION_CONFLICT/);
+  assert.equal((await source.query(stmt("SELECT id FROM authority_epoch WHERE state='ACTIVE'"))).length,0);
+ }finally{staging.close()}
+
 }
 test('SQLite to SQLite freeze, authenticated encrypted transfer, exactly once acceptance',async()=>{const a=new SqliteDatabase(':memory:'),b=new SqliteDatabase(':memory:');try{await scenario(a,b)}finally{a.close();b.close()}});
 test('SQLite to actual D1 simulator, old authority rejected and accepted card preserved',async()=>{const source=new SqliteDatabase(':memory:'),mf=new Miniflare({host:'127.0.0.1',port:0,cf:false,enableDevRegistry:false,telemetry:{enabled:false},workers:[{config:{name:'authority-test',compatibilityDate:'2026-12-01',manifest:{mainModule:'worker.mjs',modules:{'worker.mjs':{type:'esm',contents:'export default {fetch(){return new Response("ok")}}'}}},env:{DB:{type:'d1',id:'00000000-0000-0000-0000-000000000000'}}}}]});try{await scenario(source,new D1DatabaseAdapter(await mf.getD1Database('DB') as unknown as D1Binding))}finally{source.close();await mf.dispose()}});
