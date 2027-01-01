@@ -608,6 +608,21 @@ export const migrations: readonly Migration[] = [{
  ) BEGIN SELECT RAISE(ABORT,'EVALUATION_REF_SCOPE'); END`
  ],
  down:['DROP TABLE evaluation_approval_ref','DROP TABLE evaluation_approval','DROP TABLE evaluation_card_rev','DROP TABLE evaluation_chief_scope','DROP TABLE evaluation_assignment']
+},{
+ version:21,name:'phase-limited-announcement-snapshots',
+ up:[
+ `CREATE TABLE phase_announcement (
+  id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id), category_id TEXT NOT NULL, rule_version_id TEXT NOT NULL REFERENCES rule_version(id),
+  phase TEXT NOT NULL CHECK(phase IN('RESEARCH_PARTIAL','SOCIAL_COUNT')), revision INTEGER NOT NULL CHECK(revision>0),
+  input_digest TEXT NOT NULL, projection_json TEXT NOT NULL CHECK(json_valid(projection_json)),
+  announced_at TEXT NOT NULL, appeal_until TEXT NOT NULL CHECK(appeal_until>=announced_at),
+  epoch_id TEXT NOT NULL REFERENCES authority_epoch(id), approver_id TEXT NOT NULL REFERENCES user_account(id),
+  created_at TEXT NOT NULL, FOREIGN KEY(season_id,category_id) REFERENCES category(season_id,id), UNIQUE(season_id,category_id,phase,revision)
+ ) STRICT`,
+ `CREATE TRIGGER phase_announcement_immutable BEFORE UPDATE ON phase_announcement BEGIN SELECT RAISE(ABORT,'PHASE_IMMUTABLE'); END`,
+ `CREATE TRIGGER phase_announcement_no_delete BEFORE DELETE ON phase_announcement BEGIN SELECT RAISE(ABORT,'PHASE_IMMUTABLE'); END`
+ ],
+ down:['DROP TABLE phase_announcement']
 }];
 const ledger = `CREATE TABLE IF NOT EXISTS schema_migration (
   version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL
