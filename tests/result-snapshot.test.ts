@@ -1,0 +1,47 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';
+import {SqliteDatabase} from '../src/local/db/sqlite.ts';import {migrate} from '../src/core/db/migrations.ts';import {stmt,type Database,type Statement} from '../src/core/db/port.ts';
+import {randomHex} from '../src/core/auth/crypto.ts';import {provisionUser,AuthService} from '../src/core/auth/service.ts';import {stageResults,approveResults,closeResults,collectResults} from '../src/core/results/snapshot.ts';import {Miniflare} from 'miniflare';import {D1DatabaseAdapter,type D1Binding} from '../src/worker/db/d1.ts';
+async function scenario(db:Database){
+ await migrate(db);const now=new Date(),at=now.toISOString(),pw=randomHex(16),admin=await provisionUser(db,'result.admin',pw),compiler=await provisionUser(db,'result.compiler',pw),service=new AuthService(db),s={seasonId:'s',categoryId:'c',ruleVersionId:'r',epochId:'e'},decision={shortageAccepted:true,awardShortagesAccepted:['OVERALL','ROBOTICS','RESEARCH','SOCIAL'],decisionRef:'synthetic_committee',reasonCode:'SYNTHETIC_SHORTAGE'};
+ const ops:Statement[]=[
+ stmt('INSERT INTO season(id,slug,title,status,timezone,created_at) VALUES(?,?,?,?,?,?)','s','fixture','Synthetic','DRAFT','UTC',at),
+ stmt('INSERT INTO category(id,season_id,code,label,min_roster,max_roster,max_round_score,age_rule,grade_rule,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)','c','s','SCHOOL','Fixture',3,6,200,'test','test',at),
+ stmt('INSERT INTO rule_version(id,season_id,version,source_digest,config_json,approval_status,approved_by,approved_at,created_at) VALUES(?,?,?,?,?,?,?,?,?)','r','s','fixture','synthetic',JSON.stringify({committeeAllocation:decision}),'APPROVED',admin,at,at),
+ stmt('INSERT INTO season_current_rule VALUES(?,?)','s','r'),
+ stmt('INSERT INTO authority_epoch(id,season_id,epoch_no,authority,state,started_at) VALUES(?,?,?,?,?,?)','e','s',1,'LOCAL','ACTIVE',at),
+ stmt('INSERT INTO role_assignment(id,user_id,role_code,season_id,category_id,state,created_at,created_by) VALUES(?,?,?,?,?,?,?,?)','ga',admin,'SEASON_ADMIN','s','c','ACTIVE',at,admin),
+ stmt('INSERT INTO role_assignment(id,user_id,role_code,season_id,category_id,state,created_at,created_by) VALUES(?,?,?,?,?,?,?,?)','gc',compiler,'RESULTS','s','c','ACTIVE',at,admin),
+ ...['DAY2_END','DAY1_END','SOCIAL_C1','SOCIAL_C2'].map((kind,i)=>stmt('INSERT INTO milestone(id,season_id,category_id,rule_version_id,kind,at_utc,created_at) VALUES(?,?,?,?,?,?,?)','m'+i,'s',null,'r',kind,new Date(now.getTime()-1000).toISOString(),at)),
+ stmt("INSERT INTO team(id,season_id,category_id,team_code,initial_name,match_key,expected_size,registration_status,roster_status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",'t','s','c','T-TEST','Synthetic Team','test',3,'ACCEPTED','LOCKED',at),
+ ...['RESEARCH_PARTIAL','SOCIAL_COUNT'].map((phase,i)=>stmt('INSERT INTO phase_announcement VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)','phase'+i,'s','c','r',phase,1,'digest','[]',new Date(now.getTime()-7200000).toISOString(),new Date(now.getTime()-3600000).toISOString(),'e',admin,at)),
+ stmt('INSERT INTO field_layout VALUES(?,?,?,?,?,?,?)','layout','fixture','digest',2000,1143,'DIGITAL_VERIFIED',at),
+ ...['FOREST','FOREST','FOREST','SEA','RIVER','RIVER'].map((group,i)=>stmt('INSERT INTO field_position VALUES(?,?,?,?,?,?)','position'+i,'layout','p'+i,group,i,i)),
+ stmt('INSERT INTO venue_resource VALUES(?,?,?,?,?,?)','field','s','FIELD','Fixture',1,1),
+ stmt('INSERT INTO schedule_proposal VALUES(?,?,?,?,?,?,?)','proposal','s','r','seed','digest','APPROVED',at)];
+ for(let i=0;i<3;i++){
+  const id=String(i),start=new Date(now.getTime()-600000-i*10000).toISOString(),end=new Date(now.getTime()-599000-i*10000).toISOString();
+  ops.push(stmt('INSERT INTO schedule_slot VALUES(?,?,?,?,?,?,?)','ss'+id,'s','field','proposal',start,end,'ACTIVE'),stmt('INSERT INTO round VALUES(?,?,?,?,?,?,?)','round'+id,'s','c','ss'+id,'NORMAL',i+1,'ENDED'),stmt('INSERT INTO round_slot VALUES(?,?,?,?,?,?,?)','slot'+id,'s','c','round'+id,'SOLO','t',1),
+  stmt('INSERT INTO draw VALUES(?,?,?,?,?,?,?,?,?)','draw'+id,'s','c','round'+id,'layout','r','digest',admin,at),...Array.from({length:6},(_,j)=>stmt('INSERT INTO draw_piece VALUES(?,?,?,?,?)','piece'+id+'-'+j,'draw'+id,'p'+j,'position'+j,j<3?'FIRE':'WASTE')),stmt('INSERT INTO draw_seal VALUES(?,?)','draw'+id,at),stmt('INSERT INTO round_attempt(id,season_id,category_id,round_id,draw_id,rule_version_id,epoch_id,attempt_no,state,judges_mode,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)','attempt'+id,'s','c','round'+id,'draw'+id,'r','e',1,'ENDED','SINGLE',at),
+  stmt('INSERT INTO shared_match_rev(id,attempt_id,rev,mode,status,input_digest,conflicts_json,breakdown_json,actor_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)','match'+id,'attempt'+id,1,'SINGLE','MATCHED','digest'+id,'[]','[]',admin,at),stmt('INSERT INTO round_approval VALUES(?,?,?,?,?,?,?,?)','approval'+id,'attempt'+id,'match'+id,1,'digest'+id,admin,'TEST_REVIEW',at),stmt('INSERT INTO round_score_rev VALUES(?,?,?,?,?,?,?,?)','score'+id,'approval'+id,'slot'+id,'SOLO',150,0,1,'{}'),stmt('INSERT INTO round_announcement VALUES(?,?,?,?,?,?,?,?)','announce'+id,'attempt'+id,'approval'+id,1,'[]',new Date(now.getTime()-7200000).toISOString(),new Date(now.getTime()-6600000).toISOString(),admin));
+ }
+ for(const [kind,department,component,mark] of [['ENGINEERING',null,null,null],['RESEARCH_REPORT','RESEARCH','REPORT','35'],['RESEARCH_SLIDES','RESEARCH','PRESENTATION','15'],['SOCIAL_C1','SOCIAL','C1','17'],['SOCIAL_C2','SOCIAL','C2','18'],['SOCIAL_C3','SOCIAL','C3','17'],['SOCIAL_C4','SOCIAL','C4','18']] as const){
+  ops.push(stmt('INSERT INTO submission VALUES(?,?,?,?,?)','sub'+kind,'s','t',kind,at),stmt('INSERT INTO submission_rev(id,season_id,submission_id,number,source_at,received_at,time_provenance,links_json,evidence_ref,rule_version_id,actor_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)','rev'+kind,'s','sub'+kind,1,new Date(now.getTime()-10000).toISOString(),at,'MANUAL_EVIDENCE','[]','test','r',admin),stmt('INSERT INTO submission_verification(id,season_id,submission_rev_id,revision,reviewer_id,accessibility,deadline_status,completion_candidate,reason_code,checked_at) VALUES(?,?,?,?,?,?,?,?,?,?)','verify'+kind,'s','rev'+kind,1,admin,'VALID','ON_TIME',1,'TEST',at));
+  if(department)ops.push(stmt('INSERT INTO evaluation_approval(id,season_id,category_id,team_id,department,component,rule_version_id,revision,input_digest,score_n,score_d,approver_id,reason_code,created_at,submission_rev_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)','eval'+kind,'s','c','t',department,component,'r',1,'digest',mark,'1',admin,'TEST',at,'rev'+kind));
+ }
+ ops.push(stmt('INSERT INTO evaluation_approval(id,season_id,category_id,team_id,department,component,rule_version_id,revision,input_digest,score_n,score_d,approver_id,reason_code,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)','discussion','s','c','t','RESEARCH','DISCUSSION','r',1,'digest','40','1',admin,'TEST',at));
+ await db.batch(ops);const a=await service.login('result.admin',pw),b=await service.login('result.compiler',pw);if(a.kind!=='ok'||b.kind!=='ok')throw Error();
+ const candidate=await stageResults(db,b.principal,s,'LOCAL',0,now);assert.deepEqual(candidate.review,[]);assert.equal(candidate.projection.teams[0]?.overall,'78.50');assert.equal(candidate.projection.awards.length,4);assert.equal(candidate.projection.camp.length,1);assert.doesNotMatch(JSON.stringify(candidate.projection),/submission_rev|verification_id|score_n|evidence_ref/);
+ const approval={snapshotId:candidate.id,digest:candidate.digest,privacyReviewed:true,privacyRef:'fixture_review',reasonCode:'TEST_APPROVAL'};
+ await assert.rejects(approveResults(db,b.principal,s,'LOCAL',approval,now),/NOT_FOUND/);
+ await assert.rejects(approveResults(db,a.principal,s,'LOCAL',{...approval,privacyReviewed:false},now),/PRIVACY/);
+ const approved=await approveResults(db,a.principal,s,'LOCAL',approval,now);assert.equal(approved.revision,1);
+ await closeResults(db,a.principal,s,'LOCAL',approved.id,'TEST_CLOSURE',now);
+ await assert.rejects(db.batch([stmt('UPDATE result_snapshot SET input_digest=? WHERE id=?','changed',candidate.id)]));
+ const next=await stageResults(db,b.principal,s,'LOCAL',1,now);assert.equal(next.revision,2);
+ await db.batch([stmt('UPDATE team SET final_name=?,revision=2 WHERE id=?','Synthetic Changed','t')]);
+ await assert.rejects(approveResults(db,a.principal,s,'LOCAL',{...approval,snapshotId:next.id,digest:next.digest},now),/STALE_RESULT_INPUT/);
+ assert.equal((await db.query(stmt('SELECT id FROM result_approval'))).length,1);
+ assert.notEqual((await collectResults(db,s,'LOCAL',now)).digest,next.digest);
+}
+test('SQLite immutable snapshot, approval and correction stale gate',async()=>{const db=new SqliteDatabase(':memory:');try{await scenario(db)}finally{db.close()}});
+test('D1 immutable snapshot, approval and correction stale gate',async()=>{const mf=new Miniflare({host:'127.0.0.1',port:0,cf:false,enableDevRegistry:false,telemetry:{enabled:false},workers:[{config:{name:'result-test',compatibilityDate:'2026-12-01',manifest:{mainModule:'worker.mjs',modules:{'worker.mjs':{type:'esm',contents:'export default {fetch(){return new Response("ok")}}'}}},env:{DB:{type:'d1',id:'00000000-0000-0000-0000-000000000000'}}}}]});try{await scenario(new D1DatabaseAdapter(await mf.getD1Database('DB') as unknown as D1Binding))}finally{await mf.dispose()}});

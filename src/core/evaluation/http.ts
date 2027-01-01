@@ -1,3 +1,4 @@
+import {stageResults,approveResults,closeResults} from '../results/snapshot.ts';
 import {recordConduct,readConduct} from './conduct.ts';
 import {receiveAppeal,decideAppeal,stageRoundAnnouncement} from './appeals.ts';import {stageResearchPartial,stageSocialCount} from './phases.ts';
 import {Hono} from 'hono';import {getCookie} from 'hono/cookie';import type {AuthOptions} from '../auth/http.ts';import type {Database} from '../db/port.ts';import {readEvaluationCard,writeEvaluationCard,readEvaluationReview,approveEvaluation} from './cards.ts';
@@ -35,5 +36,18 @@ export function evaluationRoutes(options:AuthOptions,runtime:EvaluationRuntime){
   }
   return c.json({error:'INVALID_REQUEST'},400);
  }catch(e){return c.json({error:e instanceof Error&&e.message==='NOT_FOUND'?'NOT_FOUND':'APPEAL_REVIEW_REQUIRED'},e instanceof Error&&e.message==='NOT_FOUND'?404:409)}});
+ app.post('/results/:action',async c=>{
+ const token=getCookie(c,cookie),p=token?await options.service.authenticate(token):null;if(!p)return c.json({error:'UNAUTHENTICATED'},401);
+ if(c.req.header('Origin')!==options.origin)return c.json({error:'FORBIDDEN'},403);if(!c.req.header('Content-Type')?.toLowerCase().startsWith('application/json'))return c.json({error:'INVALID_REQUEST'},400);
+ const raw=await c.req.text();if(raw.length>3000)return c.json({error:'INVALID_REQUEST'},400);let b:unknown;try{b=JSON.parse(raw)}catch{return c.json({error:'INVALID_REQUEST'},400)}if(!b||typeof b!=='object'||Array.isArray(b))return c.json({error:'INVALID_REQUEST'},400);
+ const v=b as Record<string,unknown>,keys=['seasonId','categoryId','ruleVersionId','epochId'],str=(k:string)=>typeof v[k]==='string'&&String(v[k]).length<=128;
+ if(!keys.every(str))return c.json({error:'INVALID_REQUEST'},400);
+ const scope={seasonId:String(v.seasonId),categoryId:String(v.categoryId),ruleVersionId:String(v.ruleVersionId),epochId:String(v.epochId)},action=c.req.param('action');
+ try{
+ if(action==='stage'&&Object.keys(v).length===5&&Number.isSafeInteger(v.expectedRevision))return c.json(await stageResults(runtime.db,p,scope,runtime.authority,v.expectedRevision as number),201);
+ if(action==='approve'&&Object.keys(v).length===9&&['snapshotId','digest','privacyRef','reasonCode'].every(str)&&typeof v.privacyReviewed==='boolean')return c.json(await approveResults(runtime.db,p,scope,runtime.authority,{snapshotId:String(v.snapshotId),digest:String(v.digest),privacyReviewed:v.privacyReviewed,privacyRef:String(v.privacyRef),reasonCode:String(v.reasonCode)}),201);
+ if(action==='close'&&Object.keys(v).length===6&&['approvalId','reasonCode'].every(str))return c.json(await closeResults(runtime.db,p,scope,runtime.authority,String(v.approvalId),String(v.reasonCode)),201);
+ return c.json({error:'INVALID_REQUEST'},400);
+ }catch(e){return c.json({error:e instanceof Error&&e.message==='NOT_FOUND'?'NOT_FOUND':'RESULT_REVIEW_REQUIRED'},e instanceof Error&&e.message==='NOT_FOUND'?404:409)}});
  return app;
 }

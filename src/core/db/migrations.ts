@@ -661,6 +661,15 @@ export const migrations: readonly Migration[] = [{
  `CREATE TRIGGER conduct_no_delete BEFORE DELETE ON conduct_event BEGIN SELECT RAISE(ABORT,'CONDUCT_IMMUTABLE'); END`
  ],
  down:['DROP TABLE conduct_event']
+},{
+ version:25,name:'result-snapshot-and-approval',
+ up:[
+ `CREATE TABLE result_snapshot (id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL, category_id TEXT NOT NULL, rule_version_id TEXT NOT NULL REFERENCES rule_version(id), epoch_id TEXT NOT NULL REFERENCES authority_epoch(id), revision INTEGER NOT NULL CHECK(revision>0), input_digest TEXT NOT NULL, manifest_json TEXT NOT NULL CHECK(json_valid(manifest_json)), projection_json TEXT NOT NULL CHECK(json_valid(projection_json)), review_json TEXT NOT NULL CHECK(json_valid(review_json)), prior_snapshot_id TEXT REFERENCES result_snapshot(id), created_by TEXT NOT NULL REFERENCES user_account(id), created_at TEXT NOT NULL, FOREIGN KEY(season_id,category_id) REFERENCES category(season_id,id), UNIQUE(season_id,category_id,revision)) STRICT`,
+ `CREATE TABLE result_approval (id TEXT PRIMARY KEY NOT NULL, snapshot_id TEXT NOT NULL UNIQUE REFERENCES result_snapshot(id), approved_by TEXT NOT NULL REFERENCES user_account(id), privacy_ref TEXT NOT NULL, reason_code TEXT NOT NULL, approved_at TEXT NOT NULL) STRICT`,
+ `CREATE TABLE result_closure (id TEXT PRIMARY KEY NOT NULL, approval_id TEXT NOT NULL UNIQUE REFERENCES result_approval(id), actor_id TEXT NOT NULL REFERENCES user_account(id), reason_code TEXT NOT NULL, closed_at TEXT NOT NULL) STRICT`,
+ ...['result_snapshot','result_approval','result_closure'].flatMap(t=>[`CREATE TRIGGER ${t}_immutable BEFORE UPDATE ON ${t} BEGIN SELECT RAISE(ABORT,'RESULT_IMMUTABLE'); END`,`CREATE TRIGGER ${t}_no_delete BEFORE DELETE ON ${t} BEGIN SELECT RAISE(ABORT,'RESULT_IMMUTABLE'); END`])
+ ],
+ down:['DROP TABLE result_closure','DROP TABLE result_approval','DROP TABLE result_snapshot']
 }];
 const ledger = `CREATE TABLE IF NOT EXISTS schema_migration (
   version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL
