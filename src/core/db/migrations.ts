@@ -134,6 +134,41 @@ export const migrations: readonly Migration[] = [{
       BEGIN SELECT RAISE(ABORT,'RULE_NOT_APPROVED'); END`
   ],
   down: ['DROP TRIGGER current_rule_update','DROP TRIGGER current_rule_insert','DROP TRIGGER approved_rule_no_delete','DROP TRIGGER approved_rule_immutable','DROP TABLE milestone','DROP TABLE competition']
+},{
+  version: 5, name: 'registration-form-one',
+  up:[
+    `CREATE TABLE team (
+      id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id), category_id TEXT NOT NULL,
+      team_code TEXT NOT NULL, initial_name TEXT NOT NULL, final_name TEXT, match_key TEXT NOT NULL,
+      expected_size INTEGER NOT NULL CHECK(expected_size>0),
+      registration_status TEXT NOT NULL CHECK(registration_status IN('CANDIDATE','REVIEW','ACCEPTED','REJECTED','WITHDRAWN')),
+      roster_status TEXT NOT NULL DEFAULT 'DRAFT' CHECK(roster_status IN('DRAFT','SUBMITTED','REVIEW','ACCEPTED','LOCKED')),
+      created_at TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1 CHECK(revision>0),
+      FOREIGN KEY(season_id,category_id) REFERENCES category(season_id,id),
+      UNIQUE(season_id,team_code), UNIQUE(season_id,id)
+    ) STRICT`,
+    `CREATE INDEX team_candidate_match ON team(season_id,category_id,match_key)`,
+    `CREATE TABLE import_run (
+      id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id), source_key TEXT NOT NULL,
+      source_kind TEXT NOT NULL CHECK(source_kind IN('FORM1','FORM2')), schema_digest TEXT NOT NULL,
+      status TEXT NOT NULL CHECK(status IN('COMMITTED','REVIEW')), row_count INTEGER NOT NULL CHECK(row_count>=0),
+      created_at TEXT NOT NULL
+    ) STRICT`,
+    `CREATE TABLE registration_response (
+      id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id), run_id TEXT NOT NULL REFERENCES import_run(id),
+      source_key TEXT NOT NULL, source_kind TEXT NOT NULL CHECK(source_kind IN('FORM1','FORM2')), identity_key TEXT NOT NULL,
+      fingerprint TEXT NOT NULL, category_code TEXT, team_id TEXT, encrypted_payload TEXT NOT NULL,
+      status TEXT NOT NULL CHECK(status IN('CANDIDATE','REVIEW')), created_at TEXT NOT NULL,
+      FOREIGN KEY(season_id,team_id) REFERENCES team(season_id,id),
+      UNIQUE(season_id,source_key,source_kind,identity_key)
+    ) STRICT`,
+    `CREATE TABLE import_conflict (
+      id TEXT PRIMARY KEY NOT NULL, run_id TEXT NOT NULL REFERENCES import_run(id),
+      identity_key TEXT NOT NULL, reason_code TEXT NOT NULL, proposal_fingerprint TEXT, encrypted_proposal TEXT,
+      state TEXT NOT NULL CHECK(state IN('REVIEW','RESOLVED')), created_at TEXT NOT NULL
+    ) STRICT`,
+  ],
+  down:['DROP TABLE import_conflict','DROP TABLE registration_response','DROP TABLE import_run','DROP TABLE team']
 }];
 const ledger = `CREATE TABLE IF NOT EXISTS schema_migration (
   version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL
