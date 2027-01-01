@@ -678,6 +678,38 @@ export const migrations: readonly Migration[] = [{
  `CREATE TRIGGER publication_no_delete BEFORE DELETE ON result_publication BEGIN SELECT RAISE(ABORT,'PUBLICATION_IMMUTABLE'); END`
  ],
  down:['DROP TABLE result_publication']
+},{
+ version:27,name:'authority-handoff-freeze-and-receipt',
+ up:[
+ 'DROP TRIGGER judge_slot_scope',
+ `CREATE TRIGGER judge_slot_scope BEFORE INSERT ON round_judge_assignment WHEN NOT EXISTS(
+        SELECT 1 FROM round_attempt a JOIN round_task_link l ON l.round_id=a.round_id AND l.season_id=a.season_id AND l.category_id=a.category_id
+        JOIN scoped_task t ON t.id=l.task_id AND t.kind='ROBOTICS' AND t.assigned_user_id=NEW.user_id
+        WHERE a.id=NEW.attempt_id AND (a.state='PLANNED' OR EXISTS(SELECT 1 FROM write_guard WHERE id='handoff_restore')) AND l.task_id=NEW.task_id AND (NEW.role='SINGLE' OR EXISTS(SELECT 1 FROM round_slot rs WHERE rs.id=NEW.allowed_round_slot_id AND rs.round_id=a.round_id AND rs.slot=NEW.role)))
+        BEGIN SELECT RAISE(ABORT,'JUDGE_SCOPE'); END`,
+ 'DROP TRIGGER camera_task_scope',
+ `CREATE TRIGGER camera_task_scope BEFORE INSERT ON round_camera_assignment WHEN NOT EXISTS(
+        SELECT 1 FROM round_attempt a JOIN round_task_link l ON l.round_id=a.round_id AND l.season_id=a.season_id AND l.category_id=a.category_id
+        JOIN scoped_task t ON t.id=l.task_id AND t.kind='VOLUNTEER' AND t.assigned_user_id=NEW.user_id WHERE a.id=NEW.attempt_id AND (a.state='PLANNED' OR EXISTS(SELECT 1 FROM write_guard WHERE id='handoff_restore')) AND l.task_id=NEW.task_id)
+        BEGIN SELECT RAISE(ABORT,'CAMERA_SCOPE'); END`,
+ 'DROP TRIGGER judge_card_scope',
+ `CREATE TRIGGER judge_card_scope BEFORE INSERT ON judge_card WHEN NOT EXISTS(SELECT 1 FROM round_judge_assignment a WHERE a.id=NEW.assignment_id AND a.attempt_id=NEW.attempt_id AND (a.state='ACTIVE' OR EXISTS(SELECT 1 FROM write_guard WHERE id='handoff_restore'))) BEGIN SELECT RAISE(ABORT,'CARD_SCOPE'); END`,
+ 'DROP TRIGGER approval_scope',
+ `CREATE TRIGGER approval_scope BEFORE INSERT ON round_approval WHEN NOT EXISTS(SELECT 1 FROM shared_match_rev m JOIN round_attempt a ON a.id=m.attempt_id WHERE m.id=NEW.match_id AND m.attempt_id=NEW.attempt_id AND m.input_digest=NEW.input_digest AND m.status='MATCHED' AND (a.state='ENDED' OR EXISTS(SELECT 1 FROM write_guard WHERE id='handoff_restore'))) BEGIN SELECT RAISE(ABORT,'APPROVAL_SCOPE'); END`,
+ `CREATE TABLE authority_handoff (id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id), prior_epoch_id TEXT NOT NULL UNIQUE REFERENCES authority_epoch(id), next_epoch_id TEXT NOT NULL UNIQUE, next_epoch_no INTEGER NOT NULL CHECK(next_epoch_no>1), source_authority TEXT NOT NULL CHECK(source_authority IN('LOCAL','CLOUD')), target_authority TEXT NOT NULL CHECK(target_authority IN('LOCAL','CLOUD')), decision_ref TEXT NOT NULL, actor_id TEXT NOT NULL REFERENCES user_account(id), frozen_at TEXT NOT NULL, CHECK(source_authority<>target_authority)) STRICT`,
+ `CREATE TABLE handoff_receipt (handoff_id TEXT PRIMARY KEY NOT NULL REFERENCES authority_handoff(id), epoch_id TEXT NOT NULL UNIQUE REFERENCES authority_epoch(id), envelope_digest TEXT NOT NULL, accepted_at TEXT NOT NULL) STRICT`,
+ `CREATE TRIGGER authority_cannot_reopen BEFORE UPDATE ON authority_epoch WHEN OLD.state='CLOSED' OR NEW.id<>OLD.id OR NEW.season_id<>OLD.season_id OR NEW.authority<>OLD.authority OR NEW.epoch_no<>OLD.epoch_no OR NEW.started_at<>OLD.started_at OR NEW.state<>'CLOSED' BEGIN SELECT RAISE(ABORT,'EPOCH_IMMUTABLE'); END`,
+ `CREATE TRIGGER authority_no_delete BEFORE DELETE ON authority_epoch BEGIN SELECT RAISE(ABORT,'EPOCH_IMMUTABLE'); END`,
+ ...['authority_handoff','handoff_receipt'].flatMap(t=>[`CREATE TRIGGER ${t}_immutable BEFORE UPDATE ON ${t} BEGIN SELECT RAISE(ABORT,'HANDOFF_IMMUTABLE'); END`,`CREATE TRIGGER ${t}_no_delete BEFORE DELETE ON ${t} BEGIN SELECT RAISE(ABORT,'HANDOFF_IMMUTABLE'); END`])
+ ],
+ down:['DROP TRIGGER judge_slot_scope',`CREATE TRIGGER judge_slot_scope BEFORE INSERT ON round_judge_assignment WHEN NOT EXISTS(
+        SELECT 1 FROM round_attempt a JOIN round_task_link l ON l.round_id=a.round_id AND l.season_id=a.season_id AND l.category_id=a.category_id
+        JOIN scoped_task t ON t.id=l.task_id AND t.kind='ROBOTICS' AND t.assigned_user_id=NEW.user_id
+        WHERE a.id=NEW.attempt_id AND a.state='PLANNED' AND l.task_id=NEW.task_id AND (NEW.role='SINGLE' OR EXISTS(SELECT 1 FROM round_slot rs WHERE rs.id=NEW.allowed_round_slot_id AND rs.round_id=a.round_id AND rs.slot=NEW.role)))
+        BEGIN SELECT RAISE(ABORT,'JUDGE_SCOPE'); END`,'DROP TRIGGER camera_task_scope',`CREATE TRIGGER camera_task_scope BEFORE INSERT ON round_camera_assignment WHEN NOT EXISTS(
+        SELECT 1 FROM round_attempt a JOIN round_task_link l ON l.round_id=a.round_id AND l.season_id=a.season_id AND l.category_id=a.category_id
+        JOIN scoped_task t ON t.id=l.task_id AND t.kind='VOLUNTEER' AND t.assigned_user_id=NEW.user_id WHERE a.id=NEW.attempt_id AND a.state='PLANNED' AND l.task_id=NEW.task_id)
+        BEGIN SELECT RAISE(ABORT,'CAMERA_SCOPE'); END`,'DROP TRIGGER judge_card_scope',`CREATE TRIGGER judge_card_scope BEFORE INSERT ON judge_card WHEN NOT EXISTS(SELECT 1 FROM round_judge_assignment a WHERE a.id=NEW.assignment_id AND a.attempt_id=NEW.attempt_id AND a.state='ACTIVE') BEGIN SELECT RAISE(ABORT,'CARD_SCOPE'); END`,'DROP TRIGGER approval_scope',`CREATE TRIGGER approval_scope BEFORE INSERT ON round_approval WHEN NOT EXISTS(SELECT 1 FROM shared_match_rev m JOIN round_attempt a ON a.id=m.attempt_id WHERE m.id=NEW.match_id AND m.attempt_id=NEW.attempt_id AND m.input_digest=NEW.input_digest AND m.status='MATCHED' AND a.state='ENDED') BEGIN SELECT RAISE(ABORT,'APPROVAL_SCOPE'); END`,'DROP TRIGGER authority_cannot_reopen','DROP TRIGGER authority_no_delete','DROP TABLE handoff_receipt','DROP TABLE authority_handoff']
 }];
 const ledger = `CREATE TABLE IF NOT EXISTS schema_migration (
   version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL
