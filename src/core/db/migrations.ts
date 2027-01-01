@@ -243,6 +243,41 @@ export const migrations: readonly Migration[] = [{
     `CREATE TRIGGER contact_no_delete BEFORE DELETE ON contact_event BEGIN SELECT RAISE(ABORT,'CONTACT_APPEND_ONLY'); END`
   ],
   down:['DROP TABLE contact_event','DROP TABLE payment']
+},{
+  version: 9, name: 'consent-and-reviewed-team-profile',
+  up:[
+    `CREATE TABLE file_ref (
+      id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id),
+      private_locator TEXT NOT NULL, checksum TEXT NOT NULL, mime TEXT NOT NULL, byte_size INTEGER NOT NULL CHECK(byte_size>0),
+      classification TEXT NOT NULL CHECK(classification IN('PRIVATE','INTERNAL','PUBLIC_APPROVED')),
+      created_at TEXT NOT NULL, UNIQUE(season_id,id)
+    ) STRICT`,
+    `CREATE TABLE consent_record (
+      id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id), team_id TEXT NOT NULL,
+      submission_id TEXT NOT NULL REFERENCES roster_submission(id), member_ordinal INTEGER NOT NULL CHECK(member_ordinal BETWEEN 1 AND 6),
+      revision INTEGER NOT NULL CHECK(revision>0), template_version TEXT NOT NULL, file_id TEXT NOT NULL,
+      signer_type TEXT NOT NULL CHECK(signer_type IN('GUARDIAN','LEGAL_GUARDIAN','STUDENT','UNKNOWN')),
+      page1_signed INTEGER NOT NULL CHECK(page1_signed IN(0,1)), page2_signed INTEGER NOT NULL CHECK(page2_signed IN(0,1)),
+      identity_verified INTEGER NOT NULL CHECK(identity_verified IN(0,1)), publication_consent INTEGER NOT NULL CHECK(publication_consent IN(0,1)),
+      original_checked INTEGER NOT NULL CHECK(original_checked IN(0,1)), reviewer_id TEXT NOT NULL REFERENCES user_account(id),
+      created_at TEXT NOT NULL,
+      FOREIGN KEY(season_id,team_id) REFERENCES team(season_id,id), FOREIGN KEY(season_id,file_id) REFERENCES file_ref(season_id,id),
+      UNIQUE(submission_id,member_ordinal,revision)
+    ) STRICT`,
+    `CREATE TRIGGER consent_no_update BEFORE UPDATE ON consent_record BEGIN SELECT RAISE(ABORT,'CONSENT_APPEND_ONLY'); END`,
+    `CREATE TRIGGER consent_no_delete BEFORE DELETE ON consent_record BEGIN SELECT RAISE(ABORT,'CONSENT_APPEND_ONLY'); END`,
+    `CREATE TABLE team_profile (
+      id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id), team_id TEXT NOT NULL,
+      revision INTEGER NOT NULL CHECK(revision>0), bio TEXT NOT NULL, public_organization TEXT, links_json TEXT NOT NULL CHECK(json_valid(links_json)),
+      group_photo_id TEXT, review_state TEXT NOT NULL CHECK(review_state IN('DRAFT','APPROVED','REJECTED')),
+      author_id TEXT NOT NULL REFERENCES user_account(id), reviewer_id TEXT REFERENCES user_account(id), created_at TEXT NOT NULL,
+      FOREIGN KEY(season_id,team_id) REFERENCES team(season_id,id), FOREIGN KEY(season_id,group_photo_id) REFERENCES file_ref(season_id,id),
+      UNIQUE(team_id,revision),CHECK(review_state<>'APPROVED' OR reviewer_id IS NOT NULL)
+    ) STRICT`,
+    `CREATE TRIGGER profile_approved_immutable BEFORE UPDATE ON team_profile WHEN OLD.review_state='APPROVED' BEGIN SELECT RAISE(ABORT,'PROFILE_IMMUTABLE'); END`,
+    `CREATE TRIGGER profile_approved_no_delete BEFORE DELETE ON team_profile WHEN OLD.review_state='APPROVED' BEGIN SELECT RAISE(ABORT,'PROFILE_IMMUTABLE'); END`
+  ],
+  down:['DROP TABLE team_profile','DROP TABLE consent_record','DROP TABLE file_ref']
 }];
 const ledger = `CREATE TABLE IF NOT EXISTS schema_migration (
   version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL
