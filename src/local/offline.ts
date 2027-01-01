@@ -1,0 +1,63 @@
+import {serve} from '@hono/node-server';
+import {createServer} from 'node:https';
+import {readFileSync,existsSync,mkdirSync,openSync,closeSync,unlinkSync,writeFileSync,lstatSync} from 'node:fs';
+import {resolve,join,dirname,extname,basename} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {createHash,X509Certificate} from 'node:crypto';
+import {SqliteDatabase} from './db/sqlite.ts';
+import {migrate} from '../core/db/migrations.ts';
+import {AuthService} from '../core/auth/service.ts';
+import {stmt} from '../core/db/port.ts';
+import {createApp} from '../core/app.ts';
+import {seedSyntheticRound} from './robotics-demo.ts';
+type Manifest={version:string;files:Record<string,string>};
+const mime:Record<string,string>={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.woff2':'font/woff2','.svg':'image/svg+xml','.png':'image/png','.json':'application/json'};
+const hash=(b:Uint8Array)=>createHash('sha256').update(b).digest('hex');
+function loadAssets(root:string){
+ const raw=readFileSync(join(root,'manifest.json'),'utf8'),m=JSON.parse(raw) as Manifest;
+ if(m.version!=='0.1.0'||!m.files['index.html']||Object.keys(m.files).length>2000)throw Error('ASSET_MANIFEST_INVALID');
+ const files=new Map<string,{data:Buffer;type:string}>();
+ for(const [name,digest] of Object.entries(m.files)){
+  if(!/^(index\.html|assets\/[A-Za-z0-9_.-]+)$/.test(name))throw Error('ASSET_PATH_INVALID');
+  const path=join(root,'web',name),st=lstatSync(path);if(!st.isFile()||st.isSymbolicLink())throw Error('ASSET_PATH_INVALID');
+  const bytes=readFileSync(path);if(hash(bytes)!==digest)throw Error('ASSET_INTEGRITY');
+  const type=mime[extname(name)];if(!type)throw Error('ASSET_TYPE');files.set('/'+name,{data:bytes,type});
+ }
+ return files;
+}
+export type OfflineConfig={root:string;dataDir:string;origin:string;bind:string;certPath:string;keyPath:string;initialDemoPassword?:string;syntheticOnly:true};
+export async function startOffline(config:OfflineConfig){
+ if(config.syntheticOnly!==true)throw Error('FIELD_ACCEPTANCE_REQUIRED');
+ const origin=new URL(config.origin);if(origin.protocol!=='https:'||origin.pathname!=='/'||origin.search||origin.hash||origin.username||origin.password||origin.origin!==config.origin)throw Error('TLS_ORIGIN_REQUIRED');
+ const port=Number(origin.port||443);if(!Number.isInteger(port)||port<1||port>65535)throw Error('PORT_INVALID');
+ const cert=readFileSync(config.certPath),key=readFileSync(config.keyPath),x509=new X509Certificate(cert),hostname=origin.hostname.replace(/^\[|\]$/g,'');
+ if(Date.now()<Date.parse(x509.validFrom)||Date.now()>Date.parse(x509.validTo)||!(hostname.match(/^[0-9.:]+$/)?x509.checkIP(hostname):x509.checkHost(hostname)))throw Error('TLS_CERTIFICATE_HOST_OR_VALIDITY');
+ const assets=loadAssets(config.root),dir=resolve(config.dataDir);mkdirSync(dir,{recursive:true,mode:0o700});
+ const marker=join(dir,'SYNTHETIC_ONLY'),dbPath=join(dir,'sncms.sqlite'),lock=join(dir,'server.lock');
+ if(existsSync(dbPath)&&(!existsSync(marker)||readFileSync(marker,'utf8')!=='SNCMS SYNTHETIC ONLY\n'))throw Error('REFUSE_UNMARKED_DATABASE');
+ const fd=openSync(lock,'wx',0o600);writeFileSync(fd,String(process.pid));closeSync(fd);
+ let db:SqliteDatabase|undefined;
+ try{
+  if(!existsSync(marker))writeFileSync(marker,'SNCMS SYNTHETIC ONLY\n',{flag:'wx',mode:0o600});
+  db=new SqliteDatabase(dbPath);await migrate(db);
+  const users=(await db.query<{n:number}>(stmt('SELECT COUNT(*) n FROM user_account')))[0]!.n;
+  if(!users){if(!config.initialDemoPassword||config.initialDemoPassword.length<16)throw Error('INITIAL_DEMO_PASSWORD_REQUIRED');await seedSyntheticRound(db,config.initialDemoPassword);}
+  const app=createApp({mode:'local',version:'0.1.0',auth:{service:new AuthService(db),origin:origin.origin,secureCookies:true},robotics:{db,authority:'LOCAL',syntheticOnly:true},evaluation:{db,authority:'LOCAL',syntheticOnly:true}});
+  const fetch=async(request:Request)=>{
+   const url=new URL(request.url);if(url.host!==origin.host)return new Response('Invalid host',{status:421});
+   if(url.pathname.startsWith('/api/'))return app.fetch(request);
+   if(!['GET','HEAD'].includes(request.method))return new Response('Method not allowed',{status:405});
+   const paths=['/','/admin','/judge','/desk','/field','/results','/arena'];
+   const asset=assets.get(paths.includes(url.pathname)?'/index.html':url.pathname);if(!asset)return new Response('Not found',{status:404});
+   return new Response(request.method==='HEAD'?null:asset.data as Uint8Array<ArrayBuffer>,{headers:{'Content-Type':asset.type,'Cache-Control':url.pathname.startsWith('/assets/')?'public, max-age=31536000, immutable':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; connect-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"}});
+  };
+  const server=await new Promise<ReturnType<typeof serve>>((resolveServer,reject)=>{const srv=serve({fetch,hostname:config.bind,port,createServer,serverOptions:{cert,key,minVersion:'TLSv1.2'}},()=>resolveServer(srv));srv.once('error',reject)});
+  let closed=false;return {server,db,close:async()=>{if(closed)return;closed=true;await new Promise<void>((resolveClose,reject)=>server.close(err=>err?reject(err):resolveClose()));db!.close();unlinkSync(lock)}};
+ }catch(error){db?.close();unlinkSync(lock);throw error}
+}
+if(process.argv[1]&&basename(process.argv[1])==='server.mjs'){
+ const env=process.env,required=(k:string)=>{const value=env[k];if(!value)throw Error('Missing '+k);return value};
+ if(env.SNCMS_OFFLINE_SYNTHETIC!=='1')throw Error('Only synthetic mode until field acceptance');
+ const runtime=await startOffline({root:dirname(fileURLToPath(import.meta.url)),dataDir:required('SNCMS_DATA_DIR'),origin:required('SNCMS_ORIGIN'),bind:env.SNCMS_BIND??'127.0.0.1',certPath:required('SNCMS_TLS_CERT'),keyPath:required('SNCMS_TLS_KEY'),...(env.SNCMS_DEMO_PASSWORD?{initialDemoPassword:env.SNCMS_DEMO_PASSWORD}:{}),syntheticOnly:true});
+ console.log('SNCMS synthetic local server ready');for(const event of ['SIGTERM','SIGINT'] as const)process.once(event,()=>{void runtime.close().then(()=>process.exit(0))});
+}

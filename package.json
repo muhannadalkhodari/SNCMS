@@ -9,7 +9,8 @@
     "dev:api": "node src/local/server.ts",
     "dev:web": "vite",
     "dev:worker": "wrangler dev --local",
-    "test:ui": "npm run build && node --test --test-concurrency=1 tests/*.ui.ts"
+    "test:ui": "npm run build && node --test --test-concurrency=1 tests/*.ui.ts",
+    "package:offline": "npm run build && node scripts/package-offline.mjs"
   },
   "license": "UNLICENSED",
   "type": "module",
