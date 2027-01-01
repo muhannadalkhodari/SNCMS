@@ -1,3 +1,4 @@
+import {stageRoundAnnouncement} from '../src/core/evaluation/appeals.ts';
 import {test} from 'node:test';import assert from 'node:assert/strict';import {SqliteDatabase} from '../src/local/db/sqlite.ts';import {migrate} from '../src/core/db/migrations.ts';import {seedSyntheticRound} from '../src/local/robotics-demo.ts';
 import {randomHex} from '../src/core/auth/crypto.ts';import {readOwnCard,writeOwnCard,type CardCommand} from '../src/core/robotics/cards.ts';import {refreshReconciliation} from '../src/core/robotics/reconciliation.ts';import {approveRound,requestCorrection,readEffectiveRoundScore,chiefRoundContext} from '../src/core/robotics/approval.ts';import {stmt,type Database} from '../src/core/db/port.ts';import {Miniflare} from 'miniflare';import {D1DatabaseAdapter,type D1Binding} from '../src/worker/db/d1.ts';
 const payload=(slot:'A'|'B',ret:'NONE'|'FULL'='NONE')=>({shared:{cleanup:{pieces:[],firstAnimalReleaseMs:null,wasteAtRelease:null},animals:{observations:[],brownOnSummit:false},prevention:null},teams:[{slot,return:ret,leftAfterLastReset:null,waterEvents:[],crossEvents:[],resetEvents:[],collisionEvents:[]}]});
@@ -15,12 +16,13 @@ async function scenario(db:Database){
  await assert.rejects(approveRound(db,f.j.principal,a.taskId,a.attemptId,input(matched,0),'LOCAL'),/NOT_FOUND/);
  const approved=await approveRound(db,f.c.principal,'demo-chief-task',a.attemptId,input(matched,0),'LOCAL');assert.equal(approved.scoreCount,2);assert.deepEqual((await readEffectiveRoundScore(db,a.attemptId))?.map(r=>r.score),[0,0]);
  await assert.rejects(writeOwnCard(db,f.j.principal,cmd(a,'A',1,'FULL'),'LOCAL'),/CORRECTION_REQUIRED/);
+ const firstAnnouncement=await stageRoundAnnouncement(db,f.c.principal,'demo-chief-task',a.attemptId,'LOCAL');assert.equal(firstAnnouncement.projection.length,2);
  await assert.rejects(requestCorrection(db,f.c.principal,'demo-chief-task',a.attemptId,{reasonCode:'VIDEO_REVIEW',decisionRef:'R1',reviewedOutsideSystem:false,expectedApprovalRevision:1},'LOCAL'),/OUTSIDE_REVIEW_REQUIRED/);
  await requestCorrection(db,f.c.principal,'demo-chief-task',a.attemptId,{reasonCode:'VIDEO_REVIEW',decisionRef:'R1-test',reviewedOutsideSystem:true,expectedApprovalRevision:1},'LOCAL');
  assert.equal(await readEffectiveRoundScore(db,a.attemptId),null);
  await writeOwnCard(db,f.j.principal,cmd(a,'A',1,'FULL'),'LOCAL');
  await assert.rejects(approveRound(db,f.c.principal,'demo-chief-task',a.attemptId,input(matched,1),'LOCAL'),/MATCH_NOT_CURRENT/);
- const newMatch=await refreshReconciliation(db,f.c.principal,'demo-chief-task',a.attemptId,'LOCAL');const approved2=await approveRound(db,f.c.principal,'demo-chief-task',a.attemptId,input(newMatch,1),'LOCAL');assert.notEqual(approved.approvalId,approved2.approvalId);
+ const newMatch=await refreshReconciliation(db,f.c.principal,'demo-chief-task',a.attemptId,'LOCAL');const approved2=await approveRound(db,f.c.principal,'demo-chief-task',a.attemptId,input(newMatch,1),'LOCAL');assert.notEqual(approved.approvalId,approved2.approvalId);const secondAnnouncement=await stageRoundAnnouncement(db,f.c.principal,'demo-chief-task',a.attemptId,'LOCAL');assert.equal(secondAnnouncement.appealUntil,firstAnnouncement.appealUntil);
  assert.deepEqual((await readEffectiveRoundScore(db,a.attemptId))?.map(r=>r.score),[10,0]);assert.equal((await db.query(stmt('SELECT COUNT(*) n FROM round_score_rev')))[0]?.n,4);
  await assert.rejects(db.batch([stmt('UPDATE round_score_rev SET score=9')]),/IMMUTABLE/);
 }

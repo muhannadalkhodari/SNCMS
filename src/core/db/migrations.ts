@@ -638,6 +638,19 @@ export const migrations: readonly Migration[] = [{
  ) BEGIN SELECT RAISE(ABORT,'EVALUATION_SUBMISSION_SCOPE'); END`
  ],
  down:['DROP TRIGGER evaluation_assignment_submission_scope','DROP TRIGGER evaluation_assignment_submission_immutable','DROP TRIGGER evaluation_chief_submission_scope','ALTER TABLE evaluation_approval DROP COLUMN submission_rev_id','ALTER TABLE evaluation_chief_scope DROP COLUMN submission_rev_id','ALTER TABLE evaluation_assignment DROP COLUMN submission_rev_id']
+},{
+ version:23,name:'appeal-and-correction-ledger',
+ up:[
+ `CREATE TABLE round_announcement (id TEXT PRIMARY KEY NOT NULL, attempt_id TEXT NOT NULL REFERENCES round_attempt(id), approval_id TEXT NOT NULL UNIQUE REFERENCES round_approval(id), revision INTEGER NOT NULL, projection_json TEXT NOT NULL CHECK(json_valid(projection_json)), announced_at TEXT NOT NULL, appeal_until TEXT NOT NULL, actor_id TEXT NOT NULL REFERENCES user_account(id), UNIQUE(attempt_id,revision)) STRICT`,
+ `CREATE TABLE appeal (id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL, category_id TEXT NOT NULL, team_id TEXT NOT NULL, representative_id TEXT NOT NULL REFERENCES roster_member(id), round_announcement_id TEXT REFERENCES round_announcement(id), phase_announcement_id TEXT REFERENCES phase_announcement(id), kind TEXT NOT NULL CHECK(kind IN('ROUND_SCORE','RESEARCH_REPORT','RESEARCH_PRESENTATION','SOCIAL_OMISSION')), reason_code TEXT NOT NULL, evidence_ref TEXT NOT NULL, received_at TEXT NOT NULL, actor_id TEXT NOT NULL REFERENCES user_account(id), epoch_id TEXT NOT NULL REFERENCES authority_epoch(id), FOREIGN KEY(season_id,category_id) REFERENCES category(season_id,id), FOREIGN KEY(season_id,team_id) REFERENCES team(season_id,id), CHECK((round_announcement_id IS NULL)<>(phase_announcement_id IS NULL))) STRICT`,
+ `CREATE TABLE appeal_decision (id TEXT PRIMARY KEY NOT NULL, appeal_id TEXT NOT NULL UNIQUE REFERENCES appeal(id), decision TEXT NOT NULL CHECK(decision IN('ACCEPTED','REJECTED')), reason_code TEXT NOT NULL, decision_ref TEXT NOT NULL, correction_ref TEXT, reviewer_id TEXT NOT NULL REFERENCES user_account(id), created_at TEXT NOT NULL) STRICT`,
+ `CREATE TABLE internal_notice (id TEXT PRIMARY KEY NOT NULL, decision_id TEXT NOT NULL UNIQUE REFERENCES appeal_decision(id), team_id TEXT NOT NULL REFERENCES team(id), created_at TEXT NOT NULL) STRICT`,
+ `CREATE TABLE evaluation_correction_request (id TEXT PRIMARY KEY NOT NULL, prior_approval_id TEXT NOT NULL UNIQUE REFERENCES evaluation_approval(id), decision_id TEXT NOT NULL UNIQUE REFERENCES appeal_decision(id), requested_by TEXT NOT NULL REFERENCES user_account(id), created_at TEXT NOT NULL, closed_at TEXT) STRICT`,
+ ...['round_announcement','appeal','appeal_decision','internal_notice'].flatMap(t=>[`CREATE TRIGGER ${t}_immutable BEFORE UPDATE ON ${t} BEGIN SELECT RAISE(ABORT,'APPEAL_IMMUTABLE'); END`,`CREATE TRIGGER ${t}_no_delete BEFORE DELETE ON ${t} BEGIN SELECT RAISE(ABORT,'APPEAL_IMMUTABLE'); END`]),
+ `CREATE TRIGGER eval_correction_immutable BEFORE UPDATE ON evaluation_correction_request WHEN OLD.closed_at IS NOT NULL OR NEW.closed_at IS NULL OR OLD.id<>NEW.id OR OLD.prior_approval_id<>NEW.prior_approval_id OR OLD.decision_id<>NEW.decision_id OR OLD.requested_by<>NEW.requested_by OR OLD.created_at<>NEW.created_at BEGIN SELECT RAISE(ABORT,'CORRECTION_IMMUTABLE'); END`,
+ `CREATE TRIGGER eval_correction_no_delete BEFORE DELETE ON evaluation_correction_request BEGIN SELECT RAISE(ABORT,'CORRECTION_IMMUTABLE'); END`
+ ],
+ down:['DROP TABLE evaluation_correction_request','DROP TABLE internal_notice','DROP TABLE appeal_decision','DROP TABLE appeal','DROP TABLE round_announcement']
 }];
 const ledger = `CREATE TABLE IF NOT EXISTS schema_migration (
   version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL

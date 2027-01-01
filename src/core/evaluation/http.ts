@@ -1,3 +1,4 @@
+import {receiveAppeal,decideAppeal,stageRoundAnnouncement} from './appeals.ts';import {stageResearchPartial,stageSocialCount} from './phases.ts';
 import {Hono} from 'hono';import {getCookie} from 'hono/cookie';import type {AuthOptions} from '../auth/http.ts';import type {Database} from '../db/port.ts';import {readEvaluationCard,writeEvaluationCard,readEvaluationReview,approveEvaluation} from './cards.ts';
 export interface EvaluationRuntime {db:Database;authority:'LOCAL'|'CLOUD';syntheticOnly:true}
 export function evaluationRoutes(options:AuthOptions,runtime:EvaluationRuntime){
@@ -16,5 +17,20 @@ export function evaluationRoutes(options:AuthOptions,runtime:EvaluationRuntime){
  if(action==='approve'&&Object.keys(v).length<=3&&typeof v.inputDigest==='string'&&typeof v.reasonCode==='string'&&(v.committeeValue===undefined||typeof v.committeeValue==='string'))return c.json(await approveEvaluation(runtime.db,p,task,{inputDigest:v.inputDigest,reasonCode:v.reasonCode,...(v.committeeValue!==undefined?{committeeValue:v.committeeValue as string}:{})},runtime.authority),201);
  return c.json({error:'INVALID_REQUEST'},400);
  }catch(e){return c.json({error:e instanceof Error&&e.message==='NOT_FOUND'?'NOT_FOUND':'EVALUATION_REVIEW_REQUIRED'},e instanceof Error&&e.message==='NOT_FOUND'?404:409)}});
+ app.post('/appeals/:action',async c=>{const token=getCookie(c,cookie),p=token?await options.service.authenticate(token):null;if(!p)return c.json({error:'UNAUTHENTICATED'},401);if(c.req.header('Origin')!==options.origin)return c.json({error:'FORBIDDEN'},403);
+ if(!c.req.header('Content-Type')?.toLowerCase().startsWith('application/json'))return c.json({error:'INVALID_REQUEST'},400);const raw=await c.req.text();if(raw.length>4000)return c.json({error:'INVALID_REQUEST'},400);
+ let b:unknown;try{b=JSON.parse(raw)}catch{return c.json({error:'INVALID_REQUEST'},400)}if(!b||typeof b!=='object'||Array.isArray(b))return c.json({error:'INVALID_REQUEST'},400);
+ const v=b as Record<string,unknown>,action=c.req.param('action'),str=(k:string)=>typeof v[k]==='string'&&String(v[k]).length<=128;
+ const shape=(required:string[],optional:string[]=[])=>required.every(str)&&Object.keys(v).every(k=>required.includes(k)||optional.includes(k)&&str(k));
+ try{
+  if(action==='receive'&&shape(['kind','sourceId','teamId','representativeId','reasonCode','evidenceRef'],['taskId'])&&['ROUND_SCORE','RESEARCH_REPORT','RESEARCH_PRESENTATION','SOCIAL_OMISSION'].includes(String(v.kind)))return c.json(await receiveAppeal(runtime.db,p,v as Parameters<typeof receiveAppeal>[2],runtime.authority),201);
+  if(action==='decide'&&shape(['appealId','decision','reasonCode','decisionRef'],['correctionRef','taskId'])&&['ACCEPTED','REJECTED'].includes(String(v.decision)))return c.json(await decideAppeal(runtime.db,p,String(v.appealId),v as Parameters<typeof decideAppeal>[3],runtime.authority),201);
+  if(action==='announce-round'&&shape(['taskId','attemptId']))return c.json(await stageRoundAnnouncement(runtime.db,p,String(v.taskId),String(v.attemptId),runtime.authority),201);
+  if(['announce-research','announce-social'].includes(action)&&['seasonId','categoryId','ruleVersionId','epochId'].every(str)&&Number.isSafeInteger(v.expectedRevision)&&Object.keys(v).length===5){
+   const stage=action==='announce-research'?stageResearchPartial:stageSocialCount;
+   return c.json(await stage(runtime.db,p,{seasonId:String(v.seasonId),categoryId:String(v.categoryId),ruleVersionId:String(v.ruleVersionId),epochId:String(v.epochId)},v.expectedRevision as number,runtime.authority),201);
+  }
+  return c.json({error:'INVALID_REQUEST'},400);
+ }catch(e){return c.json({error:e instanceof Error&&e.message==='NOT_FOUND'?'NOT_FOUND':'APPEAL_REVIEW_REQUIRED'},e instanceof Error&&e.message==='NOT_FOUND'?404:409)}});
  return app;
 }
