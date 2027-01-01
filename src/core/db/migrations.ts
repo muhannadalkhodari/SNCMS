@@ -574,6 +574,40 @@ export const migrations: readonly Migration[] = [{
  `CREATE TRIGGER correction_no_delete BEFORE DELETE ON round_correction_request BEGIN SELECT RAISE(ABORT,'CORRECTION_IMMUTABLE'); END`
  ],
  down:['DROP TABLE round_correction_request','DROP TABLE round_score_rev','DROP TABLE round_approval']
+},{
+ version:20,name:'component-evaluation-cards',
+ up:[
+ `CREATE TABLE evaluation_assignment (
+  task_id TEXT PRIMARY KEY NOT NULL REFERENCES scoped_task(id), season_id TEXT NOT NULL REFERENCES season(id), category_id TEXT NOT NULL, team_id TEXT NOT NULL REFERENCES team(id),
+  department TEXT NOT NULL CHECK(department IN('RESEARCH','SOCIAL')), component TEXT NOT NULL,
+  rule_version_id TEXT NOT NULL REFERENCES rule_version(id), CHECK((department='RESEARCH' AND component IN('REPORT','PRESENTATION','DISCUSSION')) OR (department='SOCIAL' AND component IN('C1','C2','C3','C4')))
+ ) STRICT`,
+ `CREATE TABLE evaluation_chief_scope (
+  task_id TEXT PRIMARY KEY NOT NULL REFERENCES scoped_task(id), season_id TEXT NOT NULL REFERENCES season(id), category_id TEXT NOT NULL, team_id TEXT NOT NULL REFERENCES team(id),
+  department TEXT NOT NULL CHECK(department IN('RESEARCH','SOCIAL')), component TEXT NOT NULL, rule_version_id TEXT NOT NULL REFERENCES rule_version(id)
+ ) STRICT`,
+ `CREATE TABLE evaluation_card_rev (
+  id TEXT PRIMARY KEY NOT NULL, task_id TEXT NOT NULL REFERENCES evaluation_assignment(task_id), rev INTEGER NOT NULL CHECK(rev>0), author_id TEXT NOT NULL REFERENCES user_account(id),
+  epoch_id TEXT NOT NULL REFERENCES authority_epoch(id), command_uuid TEXT NOT NULL, payload_json TEXT NOT NULL CHECK(json_valid(payload_json)),
+  score_n TEXT NOT NULL, score_d TEXT NOT NULL, digest TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(task_id,rev), UNIQUE(author_id,epoch_id,command_uuid)
+ ) STRICT`,
+ `CREATE TABLE evaluation_approval (
+  id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id), category_id TEXT NOT NULL, team_id TEXT NOT NULL REFERENCES team(id), department TEXT NOT NULL, component TEXT NOT NULL,
+  rule_version_id TEXT NOT NULL REFERENCES rule_version(id), revision INTEGER NOT NULL CHECK(revision>0), input_digest TEXT NOT NULL,
+  score_n TEXT NOT NULL, score_d TEXT NOT NULL, approver_id TEXT NOT NULL REFERENCES user_account(id), reason_code TEXT NOT NULL,
+  decision_ref TEXT, created_at TEXT NOT NULL, UNIQUE(team_id,department,component,rule_version_id,revision)
+ ) STRICT`,
+ `CREATE TABLE evaluation_approval_ref (approval_id TEXT NOT NULL REFERENCES evaluation_approval(id), card_rev_id TEXT NOT NULL REFERENCES evaluation_card_rev(id), PRIMARY KEY(approval_id,card_rev_id)) STRICT`,
+ `CREATE TRIGGER evaluation_card_immutable BEFORE UPDATE ON evaluation_card_rev BEGIN SELECT RAISE(ABORT,'EVALUATION_IMMUTABLE'); END`,
+ `CREATE TRIGGER evaluation_card_no_delete BEFORE DELETE ON evaluation_card_rev BEGIN SELECT RAISE(ABORT,'EVALUATION_IMMUTABLE'); END`,
+ `CREATE TRIGGER evaluation_approval_immutable BEFORE UPDATE ON evaluation_approval BEGIN SELECT RAISE(ABORT,'EVALUATION_IMMUTABLE'); END`,
+ `CREATE TRIGGER evaluation_approval_no_delete BEFORE DELETE ON evaluation_approval BEGIN SELECT RAISE(ABORT,'EVALUATION_IMMUTABLE'); END`,
+ `CREATE TRIGGER evaluation_ref_scope BEFORE INSERT ON evaluation_approval_ref WHEN NOT EXISTS(
+  SELECT 1 FROM evaluation_approval p JOIN evaluation_card_rev v ON v.id=NEW.card_rev_id JOIN evaluation_assignment a ON a.task_id=v.task_id
+  WHERE p.id=NEW.approval_id AND p.season_id=a.season_id AND p.category_id=a.category_id AND p.team_id=a.team_id AND p.department=a.department AND p.component=a.component AND p.rule_version_id=a.rule_version_id
+ ) BEGIN SELECT RAISE(ABORT,'EVALUATION_REF_SCOPE'); END`
+ ],
+ down:['DROP TABLE evaluation_approval_ref','DROP TABLE evaluation_approval','DROP TABLE evaluation_card_rev','DROP TABLE evaluation_chief_scope','DROP TABLE evaluation_assignment']
 }];
 const ledger = `CREATE TABLE IF NOT EXISTS schema_migration (
   version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL

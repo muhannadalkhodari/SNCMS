@@ -68,7 +68,7 @@ export async function visibleTask(db:Database,principal:Principal,id:string):Pro
   if(!task||task.state!=='ACTIVE'||!Object.hasOwn(viewCapability,task.kind))return null;
   if(task.assigned_user_id!==principal.userId)return null;
   const scope={seasonId:task.season_id,categoryId:task.category_id,taskId:task.id};
-  return await permits(db,principal,viewCapability[task.kind],scope)||task.kind==='ROBOTICS'&&await permits(db,principal,'robotics.approve',scope)?task:null;
+  return await permits(db,principal,viewCapability[task.kind],scope)||task.kind==='ROBOTICS'&&await permits(db,principal,'robotics.approve',scope)||task.kind==='RESEARCH'&&await permits(db,principal,'research.approve',scope)||task.kind==='SOCIAL'&&await permits(db,principal,'social.approve',scope)?task:null;
 }
 export async function listOwnTasks(db:Database,principal:Principal,seasonId:string){
   const candidates=await db.query<{id:string}>(stmt("SELECT id FROM scoped_task WHERE season_id=? AND assigned_user_id=? AND state='ACTIVE' ORDER BY id LIMIT 200",seasonId,principal.userId));
