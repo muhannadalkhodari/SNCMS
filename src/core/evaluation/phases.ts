@@ -53,3 +53,26 @@ export async function readPhaseProjection(db:Database,phaseId:string){
  return r?{phase:r.phase,projection:JSON.parse(r.projection_json) as unknown,announcedAt:r.announced_at,appealUntil:r.appeal_until,revision:r.revision}:null;
 }
 export function phaseAppealOpen(announcement:{announcedAt:string;appealUntil:string},now:string){return utcInstant(now)&&Date.parse(now)>=Date.parse(announcement.announcedAt)&&Date.parse(now)<=Date.parse(announcement.appealUntil)}
+
+export function socialAnnouncementWindow(day2Start:string|null,day2End:string|null,announcedAt:string,configuredCountEnd:string|null=null){
+ if(!utcInstant(day2Start)||!utcInstant(day2End)||!utcInstant(announcedAt))throw Error('EVENT_PHASE_UNSET');
+ const start=Date.parse(day2Start),end=Date.parse(day2End),at=Date.parse(announcedAt),cutoff=configuredCountEnd===null?end:utcInstant(configuredCountEnd)?Date.parse(configuredCountEnd):NaN;
+ if(!Number.isFinite(cutoff)||at<start||at>=Math.min(end,cutoff))throw Error('SOCIAL_PHASE_REVIEW_REQUIRED');
+ return {announcedAt,appealUntil:new Date(at+3_600_000).toISOString()};
+}
+/** Receipt count, not grade, not competition completion, not number of file revisions.
+ * A verified timely receipt is counted even when its accessible-content review is still pending or invalid.
+ * Unverified time or missed cutoff stays internal and cannot leak any mark. */
+export async function socialCountProjection(db:Database,s:PhaseScope){
+ const teams=await db.query<{id:string;team_code:string;team_name:string}>(stmt("SELECT id,team_code,COALESCE(final_name,initial_name) team_name FROM team WHERE season_id=? AND category_id=? AND registration_status='ACCEPTED' ORDER BY team_code,id",s.seasonId,s.categoryId));
+ const rows=await db.query<{team_id:string;kind:string;rev_id:string;source_at:string|null;source_provenance:string;deadline_status:string|null}>(stmt(`SELECT sub.team_id,sub.kind,r.id rev_id,r.source_at,r.time_provenance source_provenance,v.deadline_status FROM submission sub JOIN submission_rev r ON r.submission_id=sub.id AND r.season_id=sub.season_id LEFT JOIN submission_verification v ON v.submission_rev_id=r.id AND v.revision=(SELECT MAX(x.revision) FROM submission_verification x WHERE x.submission_rev_id=r.id)
+ WHERE sub.season_id=? AND sub.kind IN('SOCIAL_C1','SOCIAL_C2','SOCIAL_C3','SOCIAL_C4') AND r.rule_version_id=?`,s.seasonId,s.ruleVersionId));
+ const source=rows.filter(r=>r.source_at!==null&&r.source_provenance!=='UNVERIFIED'&&(r.deadline_status==='ON_TIME'||(['SOCIAL_C1','SOCIAL_C2'].includes(r.kind)&&['LATE_24H','RECOVERY_ZERO'].includes(r.deadline_status??''))));
+ const projection=teams.map(t=>({teamCode:t.team_code,teamName:t.team_name,receivedCount:new Set(source.filter(r=>r.team_id===t.id).map(r=>r.kind)).size}));
+ return {projection,source:source.map(r=>[r.team_id,r.kind,r.rev_id]).sort((a,b)=>a.join(':').localeCompare(b.join(':'))),unverified:rows.filter(r=>r.source_provenance==='UNVERIFIED'||r.deadline_status==='REVIEW_REQUIRED'||r.deadline_status===null).length};
+}
+export async function stageSocialCount(db:Database,p:Principal,s:PhaseScope,expectedRevision:number,authority:'LOCAL'|'CLOUD',now=new Date()){
+ const start=await phaseMilestone(db,s,'DAY2_START'),end=await phaseMilestone(db,s,'DAY2_END'),configured=await phaseMilestone(db,s,'DAY2_COUNT_WINDOW_END');
+ const window=socialAnnouncementWindow(start,end,now.toISOString(),configured);
+ const data=await socialCountProjection(db,s);return recordPhaseAnnouncement(db,p,s,'SOCIAL_COUNT',expectedRevision,data.projection,data.source,window,authority,now);
+}
