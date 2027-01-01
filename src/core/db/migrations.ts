@@ -726,6 +726,15 @@ export const migrations: readonly Migration[] = [{
  ...['paper_manifest','paper_page'].flatMap(t=>[`CREATE TRIGGER ${t}_immutable BEFORE UPDATE ON ${t} BEGIN SELECT RAISE(ABORT,'PAPER_IMMUTABLE'); END`,`CREATE TRIGGER ${t}_no_delete BEFORE DELETE ON ${t} BEGIN SELECT RAISE(ABORT,'PAPER_IMMUTABLE'); END`])
  ],
  down:['DROP TABLE paper_page','DROP TABLE paper_manifest']
+},{
+ version:30,name:'paper-review-scope-and-scan-evidence',
+ up:[
+ `CREATE TABLE paper_review_scope (task_id TEXT PRIMARY KEY NOT NULL REFERENCES scoped_task(id), manifest_id TEXT NOT NULL REFERENCES paper_manifest(id)) STRICT`,
+ `CREATE TABLE paper_scan (id TEXT PRIMARY KEY NOT NULL, page_id TEXT NOT NULL REFERENCES paper_page(id), scan_hash TEXT NOT NULL, extracted_json TEXT NOT NULL CHECK(json_valid(extracted_json)), evidence_ref TEXT NOT NULL, reviewer_id TEXT NOT NULL REFERENCES user_account(id), scanned_at TEXT NOT NULL, UNIQUE(page_id,scan_hash)) STRICT`,
+ `CREATE TRIGGER paper_scan_immutable BEFORE UPDATE ON paper_scan BEGIN SELECT RAISE(ABORT,'SCAN_IMMUTABLE'); END`,
+ `CREATE TRIGGER paper_scan_no_delete BEFORE DELETE ON paper_scan BEGIN SELECT RAISE(ABORT,'SCAN_IMMUTABLE'); END`
+ ],
+ down:['DROP TABLE paper_scan','DROP TABLE paper_review_scope']
 }];
 const ledger = `CREATE TABLE IF NOT EXISTS schema_migration (
   version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL
