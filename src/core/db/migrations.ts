@@ -765,6 +765,15 @@ export const migrations: readonly Migration[] = [{
  `CREATE TRIGGER counted_skills_update_forbidden BEFORE UPDATE ON round_slot WHEN NEW.count_in_ranking<>0 AND EXISTS(SELECT 1 FROM round WHERE id=NEW.round_id AND kind='SKILLS') BEGIN SELECT RAISE(ABORT,'SKILLS_NOT_GENERAL'); END`
  ],
  down:['DROP TRIGGER counted_skills_update_forbidden','DROP TRIGGER counted_skills_forbidden','DROP TABLE skills_entry']
+},{
+ version:34,name:'certificate-batches-and-private-approval',
+ up:[
+ `CREATE TABLE certificate_batch (id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id), category_id TEXT NOT NULL, epoch_id TEXT NOT NULL REFERENCES authority_epoch(id), approval_id TEXT NOT NULL REFERENCES result_approval(id), kind TEXT NOT NULL CHECK(kind IN('PARTICIPATION','AWARDS','VOLUNTEER')), template_version TEXT NOT NULL, input_digest TEXT NOT NULL, created_by TEXT NOT NULL REFERENCES user_account(id), created_at TEXT NOT NULL, FOREIGN KEY(season_id,category_id) REFERENCES category(season_id,id)) STRICT`,
+ `CREATE TABLE certificate_entry (id TEXT PRIMARY KEY NOT NULL, batch_id TEXT NOT NULL REFERENCES certificate_batch(id), recipient_key TEXT NOT NULL, encrypted_payload TEXT NOT NULL, UNIQUE(batch_id,recipient_key)) STRICT`,
+ `CREATE TABLE certificate_approval (id TEXT PRIMARY KEY NOT NULL, batch_id TEXT NOT NULL UNIQUE REFERENCES certificate_batch(id), privacy_ref TEXT NOT NULL, approved_by TEXT NOT NULL REFERENCES user_account(id), approved_at TEXT NOT NULL) STRICT`,
+ ...['certificate_batch','certificate_entry','certificate_approval'].flatMap(t=>[`CREATE TRIGGER ${t}_immutable BEFORE UPDATE ON ${t} BEGIN SELECT RAISE(ABORT,'CERTIFICATE_IMMUTABLE'); END`,`CREATE TRIGGER ${t}_no_delete BEFORE DELETE ON ${t} BEGIN SELECT RAISE(ABORT,'CERTIFICATE_IMMUTABLE'); END`])
+ ],
+ down:['DROP TABLE certificate_approval','DROP TABLE certificate_entry','DROP TABLE certificate_batch']
 }];
 const ledger = `CREATE TABLE IF NOT EXISTS schema_migration (
   version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL

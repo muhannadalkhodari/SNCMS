@@ -2,7 +2,7 @@ import type { Principal } from '../auth/service.ts';
 import { stmt, type Database } from '../db/port.ts';
 export const roles = {
   SYSTEM_ADMIN:['technical.configure','technical.operate'],
-  SEASON_ADMIN:['season.configure','registration.review','finance.review','submission.review','inspection.read','attendance.read','schedule.read','score.read','appeal.review','result.approve','publication.approve','volunteer.manage'],
+  SEASON_ADMIN:['season.configure','registration.review','finance.review','submission.review','inspection.read','attendance.read','schedule.read','score.read','appeal.review','result.approve','publication.approve','volunteer.manage','certificate.manage'],
   REGISTRATION:['registration.write','registration.read','finance.status','inspection.read'],
   FINANCE:['finance.write','finance.review','finance.status'],
   SCHEDULER:['schedule.write','schedule.read','submission.status','inspection.read'],

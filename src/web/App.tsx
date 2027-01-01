@@ -70,6 +70,7 @@ export function App(){
     <header className="topbar"><div className="brand"><Mark/><div><strong dir="ltr">SNCMS</strong><small>تحدي سايبوتس الوطني</small></div></div><Status health={health} failed={failed}/></header>
     <div className="layout">
       <aside className="nav"><div className="nav-heading">مساحة العمل</div><nav aria-label="واجهات النظام">
+        <a href="/certificates">الشهادات</a>
         <a href="/skills">المهارات</a>
         <a href="/volunteers">المتطوعون</a>
         <a href="/paper">التحكيم الورقي</a>

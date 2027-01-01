@@ -1,3 +1,4 @@
+import {stageCertificates,approveCertificates,exportCertificates,operationalReport} from '../src/core/certificates/service.ts';import {deriveImportKeys,encryptPayload} from '../src/core/registration/crypto.ts';
 import {signPublicPacket,importPublicPacket,readReplica} from '../src/core/sync/public-replica.ts';
 import {publicProjection,stageSyntheticPublication,readPublicResult,readArena} from '../src/core/results/publication.ts';import {createApp} from '../src/core/app.ts';
 import {test} from 'node:test';import assert from 'node:assert/strict';
@@ -65,6 +66,24 @@ async function scenario(db:Database){
  assert.ok(await readArena(db,'s','c'));
 
  await assert.rejects(db.batch([stmt('UPDATE result_snapshot SET input_digest=? WHERE id=?','changed',candidate.id)]));
+ const certKeys={roster:await deriveImportKeys(crypto.getRandomValues(new Uint8Array(32)))};
+ await db.batch([stmt('INSERT INTO role_assignment(id,user_id,role_code,season_id,category_id,state,created_at,created_by) VALUES(?,?,?,?,?,?,?,?)','cert-admin',compiler,'SEASON_ADMIN','s','c','ACTIVE',at,admin),
+ stmt('INSERT INTO import_run VALUES(?,?,?,?,?,?,?,?)','cert-run','s','fixture','FORM2','digest','COMMITTED',1,at),
+ stmt('INSERT INTO registration_response(id,season_id,run_id,source_key,source_kind,identity_key,fingerprint,team_id,encrypted_payload,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)','cert-response','s','cert-run','fixture','FORM2','ident','fp','t','encrypted','CANDIDATE',at),
+ stmt('INSERT INTO roster_submission(id,season_id,team_id,response_id,declared_count,state,created_at) VALUES(?,?,?,?,?,?,?)','cert-roster','s','t','cert-response',3,'ACCEPTED',at),
+ stmt('INSERT INTO roster_review VALUES(?,?,?,?,?,?,?,?,?,?)','cert-review','s','t','cert-roster',1,'LOCKED','[]',admin,'r',at),
+ stmt('INSERT INTO roster_member VALUES(?,?,?,?,?,?,?)','cert-member','s','t','cert-review',1,await encryptPayload(certKeys.roster,'s:t:cert-review:cert-member',{name:'طالب تجريبي',phone:'0900000000'}),at),
+ stmt('INSERT INTO file_ref VALUES(?,?,?,?,?,?,?,?)','cert-file','s','private_fixture','digest','application/pdf',100,'PRIVATE',at),
+ stmt('INSERT INTO consent_record VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)','cert-consent','s','t','cert-roster',1,1,'v1','cert-file','GUARDIAN',1,1,1,1,1,admin,at),
+ stmt('INSERT INTO attendance VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)','cert-attend','s','t','cert-review',1,'MEMBER','cert-member',1,'PRESENT','IN_PERSON','TEST',admin,at)]);
+ const cert=await stageCertificates(db,b.principal,{seasonId:'s',categoryId:'c',epochId:'e'},approved.id,'PARTICIPATION',certKeys,'LOCAL',now);assert.equal(cert.count,1);
+ assert.doesNotMatch(JSON.stringify(await db.query(stmt('SELECT * FROM certificate_entry'))),/طالب تجريبي|0900000000/);
+ await assert.rejects(exportCertificates(db,a.principal,cert.id,certKeys,'LOCAL',now),/APPROVAL_REQUIRED/);
+ await assert.rejects(approveCertificates(db,b.principal,cert.id,'fixture_review',true,certKeys,'LOCAL',now),/APPROVAL_REQUIRED/);
+ await approveCertificates(db,a.principal,cert.id,'fixture_review',true,certKeys,'LOCAL',now);
+ const printable=await exportCertificates(db,a.principal,cert.id,certKeys,'LOCAL',now);assert.match(printable.html,/طالب تجريبي/);assert.doesNotMatch(printable.html,/0900000000|birthDateRaw|identity_key/);assert.equal(printable.privateOnly,true);
+ assert.equal((await operationalReport(db,a.principal,{seasonId:'s',categoryId:'c',epochId:'e'},'LOCAL',now)).approvedCertificateBatches,1);
+ const awards=await stageCertificates(db,b.principal,{seasonId:'s',categoryId:'c',epochId:'e'},approved.id,'AWARDS',certKeys,'LOCAL',now);assert.equal(awards.count,4);
  const next=await stageResults(db,b.principal,s,'LOCAL',1,now);assert.equal(next.revision,2);assert.equal((await readPublicResult(db,'s','c'))?.revision,1);
  await db.batch([stmt('UPDATE team SET final_name=?,revision=2 WHERE id=?','Synthetic Changed','t')]);
  await assert.rejects(approveResults(db,a.principal,s,'LOCAL',{...approval,snapshotId:next.id,digest:next.digest},now),/STALE_RESULT_INPUT/);
