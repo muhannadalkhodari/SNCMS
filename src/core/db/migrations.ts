@@ -67,6 +67,42 @@ export const migrations: readonly Migration[] = [{
     ) STRICT`
   ],
   down: ['DROP TABLE login_throttle','DROP TABLE session','DROP TABLE user_account']
+},{
+  version: 3, name: 'scoped-role-grants-and-audit',
+  up: [
+    `CREATE TABLE scoped_task (
+      id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id), category_id TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK(kind IN('REGISTRATION','FINANCE','SCHEDULE','INSPECTION','ROBOTICS','STATION','RESEARCH','SOCIAL','APPEAL','PAPER','RESULTS','PUBLICATION','VOLUNTEER','TEAM')),
+      state TEXT NOT NULL CHECK(state IN('ACTIVE','CLOSED','REVOKED')),
+      assigned_user_id TEXT REFERENCES user_account(id), created_at TEXT NOT NULL,
+      revision INTEGER NOT NULL DEFAULT 1 CHECK(revision>0),
+      FOREIGN KEY(season_id,category_id) REFERENCES category(season_id,id),
+      UNIQUE(season_id,category_id,id)
+    ) STRICT`,
+    `CREATE INDEX scoped_task_assignee ON scoped_task(assigned_user_id,season_id,state)`,
+    `CREATE TABLE role_assignment (
+      id TEXT PRIMARY KEY NOT NULL, user_id TEXT NOT NULL REFERENCES user_account(id),
+      role_code TEXT NOT NULL, season_id TEXT NOT NULL REFERENCES season(id), category_id TEXT, task_id TEXT,
+      state TEXT NOT NULL CHECK(state IN('ACTIVE','REVOKED')), valid_until TEXT,
+      created_at TEXT NOT NULL, created_by TEXT NOT NULL REFERENCES user_account(id),
+      CHECK(task_id IS NULL OR category_id IS NOT NULL),
+      FOREIGN KEY(season_id,category_id) REFERENCES category(season_id,id),
+      FOREIGN KEY(season_id,category_id,task_id) REFERENCES scoped_task(season_id,category_id,id)
+    ) STRICT`,
+    `CREATE UNIQUE INDEX one_active_role_scope ON role_assignment(user_id,role_code,season_id,coalesce(category_id,''),coalesce(task_id,'')) WHERE state='ACTIVE'`,
+    `CREATE INDEX role_user_season ON role_assignment(user_id,season_id,state)`,
+    `CREATE TABLE audit_event (
+      id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id), epoch_id TEXT NOT NULL,
+      actor_id TEXT NOT NULL REFERENCES user_account(id), action TEXT NOT NULL, target_kind TEXT NOT NULL, target_id TEXT NOT NULL,
+      prior_revision INTEGER, new_revision INTEGER, reason_code TEXT NOT NULL, at TEXT NOT NULL,
+      integrity_digest TEXT NOT NULL,
+      FOREIGN KEY(season_id,epoch_id) REFERENCES authority_epoch(season_id,id)
+    ) STRICT`,
+    `CREATE INDEX audit_target ON audit_event(season_id,target_kind,target_id,at)`,
+    `CREATE TRIGGER audit_no_update BEFORE UPDATE ON audit_event BEGIN SELECT RAISE(ABORT,'AUDIT_APPEND_ONLY'); END`,
+    `CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit_event BEGIN SELECT RAISE(ABORT,'AUDIT_APPEND_ONLY'); END`
+  ],
+  down: ['DROP TABLE audit_event','DROP TABLE role_assignment','DROP TABLE scoped_task']
 }];
 const ledger = `CREATE TABLE IF NOT EXISTS schema_migration (
   version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL

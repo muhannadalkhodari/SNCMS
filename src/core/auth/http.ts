@@ -23,6 +23,19 @@ export function authRoutes(options:AuthOptions){
     const token=getCookie(c,cookie),principal=token?await options.service.authenticate(token):null;
     return principal?c.json({userId:principal.userId,login:principal.login,expiresAt:principal.expiresAt}):c.json({error:'UNAUTHENTICATED'},401);
   });
+  app.get('/tasks',async c=>{
+    const token=getCookie(c,cookie),principal=token?await options.service.authenticate(token):null;
+    if(!principal)return c.json({error:'UNAUTHENTICATED'},401);
+    const season=c.req.query('season');if(!season||!/^[A-Za-z0-9_-]{1,80}$/.test(season))return c.json({error:'INVALID_REQUEST'},400);
+    const tasks=await options.service.ownTasks(principal,season);
+    return c.json({tasks:tasks.map(t=>({id:t.id,kind:t.kind,seasonId:t.season_id,categoryId:t.category_id,revision:t.revision}))});
+  });
+  app.get('/tasks/:id',async c=>{
+    const token=getCookie(c,cookie),principal=token?await options.service.authenticate(token):null;
+    if(!principal)return c.json({error:'UNAUTHENTICATED'},401);
+    const task=await options.service.ownTask(principal,c.req.param('id'));
+    return task?c.json({id:task.id,kind:task.kind,seasonId:task.season_id,categoryId:task.category_id,revision:task.revision}):c.json({error:'NOT_FOUND'},404);
+  });
   app.post('/logout',async c=>{
     const token=getCookie(c,cookie);if(token)await options.service.revoke(token);
     deleteCookie(c,cookie,{path:'/',secure:options.secureCookies,httpOnly:true,sameSite:'Strict'});

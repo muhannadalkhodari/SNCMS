@@ -49,6 +49,14 @@ export class AuthService {
       WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>? AND u.state='ACTIVE'`,await sha256(token),this.clock().toISOString()));
     const r=rows[0];return r?{userId:r.user_id,login:r.login,sessionId:r.id,expiresAt:r.expires_at}:null;
   }
+  async ownTasks(principal:Principal,seasonId:string){
+    const {listOwnTasks}=await import('../access/policy.ts');
+    return listOwnTasks(this.db,principal,seasonId);
+  }
+  async ownTask(principal:Principal,id:string){
+    const {visibleTask}=await import('../access/policy.ts');
+    return visibleTask(this.db,principal,id);
+  }
   async revoke(token:string){
     if(!/^[0-9a-f]{64}$/.test(token))return;
     await this.db.batch([stmt('UPDATE session SET revoked_at=? WHERE token_hash=? AND revoked_at IS NULL',this.clock().toISOString(),await sha256(token))]);
