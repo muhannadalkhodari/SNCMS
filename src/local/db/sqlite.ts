@@ -1,4 +1,4 @@
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, backup } from 'node:sqlite';
 import type { Database, DbRow, Statement } from '../../core/db/port.ts';
 export class SqliteDatabase implements Database {
   private readonly db: DatabaseSync;
@@ -17,5 +17,6 @@ export class SqliteDatabase implements Database {
       this.db.exec('COMMIT');
     } catch(e) { this.db.exec('ROLLBACK'); throw e; }
   }
+  async backupTo(destination:string){await backup(this.db,destination);}
   close(){ this.db.close(); }
 }

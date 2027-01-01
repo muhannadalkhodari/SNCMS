@@ -1,3 +1,4 @@
+import {startBackupSchedule} from './db/backup.ts';
 import {serve} from '@hono/node-server';
 import {createServer} from 'node:https';
 import {readFileSync,existsSync,mkdirSync,openSync,closeSync,unlinkSync,writeFileSync,lstatSync} from 'node:fs';
@@ -25,7 +26,7 @@ function loadAssets(root:string){
  }
  return files;
 }
-export type OfflineConfig={root:string;dataDir:string;origin:string;bind:string;certPath:string;keyPath:string;initialDemoPassword?:string;syntheticOnly:true};
+export type OfflineConfig={root:string;dataDir:string;origin:string;bind:string;certPath:string;keyPath:string;initialDemoPassword?:string;backupDir?:string;backupKeyPath?:string;syntheticOnly:true};
 export async function startOffline(config:OfflineConfig){
  if(config.syntheticOnly!==true)throw Error('FIELD_ACCEPTANCE_REQUIRED');
  const origin=new URL(config.origin);if(origin.protocol!=='https:'||origin.pathname!=='/'||origin.search||origin.hash||origin.username||origin.password||origin.origin!==config.origin)throw Error('TLS_ORIGIN_REQUIRED');
@@ -36,12 +37,14 @@ export async function startOffline(config:OfflineConfig){
  const marker=join(dir,'SYNTHETIC_ONLY'),dbPath=join(dir,'sncms.sqlite'),lock=join(dir,'server.lock');
  if(existsSync(dbPath)&&(!existsSync(marker)||readFileSync(marker,'utf8')!=='SNCMS SYNTHETIC ONLY\n'))throw Error('REFUSE_UNMARKED_DATABASE');
  const fd=openSync(lock,'wx',0o600);writeFileSync(fd,String(process.pid));closeSync(fd);
- let db:SqliteDatabase|undefined;
+ let db:SqliteDatabase|undefined,schedule:ReturnType<typeof startBackupSchedule>|undefined;
  try{
   if(!existsSync(marker))writeFileSync(marker,'SNCMS SYNTHETIC ONLY\n',{flag:'wx',mode:0o600});
   db=new SqliteDatabase(dbPath);await migrate(db);
   const users=(await db.query<{n:number}>(stmt('SELECT COUNT(*) n FROM user_account')))[0]!.n;
   if(!users){if(!config.initialDemoPassword||config.initialDemoPassword.length<16)throw Error('INITIAL_DEMO_PASSWORD_REQUIRED');await seedSyntheticRound(db,config.initialDemoPassword);}
+  if(Boolean(config.backupDir)!==Boolean(config.backupKeyPath))throw Error('BACKUP_CONFIG_REQUIRED');
+  if(config.backupDir&&config.backupKeyPath){const backupKey=readFileSync(config.backupKeyPath);schedule=startBackupSchedule(db,config.backupDir,backupKey,180_000,result=>{console.log(result.ok?'Encrypted local backup completed':'Encrypted local backup FAILED');});}
   const app=createApp({mode:'local',version:'0.1.0',auth:{service:new AuthService(db),origin:origin.origin,secureCookies:true},robotics:{db,authority:'LOCAL',syntheticOnly:true},evaluation:{db,authority:'LOCAL',syntheticOnly:true}});
   const fetch=async(request:Request)=>{
    const url=new URL(request.url);if(url.host!==origin.host)return new Response('Invalid host',{status:421});
@@ -52,12 +55,12 @@ export async function startOffline(config:OfflineConfig){
    return new Response(request.method==='HEAD'?null:asset.data as Uint8Array<ArrayBuffer>,{headers:{'Content-Type':asset.type,'Cache-Control':url.pathname.startsWith('/assets/')?'public, max-age=31536000, immutable':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; connect-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"}});
   };
   const server=await new Promise<ReturnType<typeof serve>>((resolveServer,reject)=>{const srv=serve({fetch,hostname:config.bind,port,createServer,serverOptions:{cert,key,minVersion:'TLSv1.2'}},()=>resolveServer(srv));srv.once('error',reject)});
-  let closed=false;return {server,db,close:async()=>{if(closed)return;closed=true;await new Promise<void>((resolveClose,reject)=>server.close(err=>err?reject(err):resolveClose()));db!.close();unlinkSync(lock)}};
- }catch(error){db?.close();unlinkSync(lock);throw error}
+  let closed=false;return {server,db,close:async()=>{if(closed)return;closed=true;await new Promise<void>((resolveClose,reject)=>server.close(err=>err?reject(err):resolveClose()));await schedule?.stop();db!.close();unlinkSync(lock)}};
+ }catch(error){await schedule?.stop();db?.close();unlinkSync(lock);throw error}
 }
 if(process.argv[1]&&basename(process.argv[1])==='server.mjs'){
  const env=process.env,required=(k:string)=>{const value=env[k];if(!value)throw Error('Missing '+k);return value};
  if(env.SNCMS_OFFLINE_SYNTHETIC!=='1')throw Error('Only synthetic mode until field acceptance');
- const runtime=await startOffline({root:dirname(fileURLToPath(import.meta.url)),dataDir:required('SNCMS_DATA_DIR'),origin:required('SNCMS_ORIGIN'),bind:env.SNCMS_BIND??'127.0.0.1',certPath:required('SNCMS_TLS_CERT'),keyPath:required('SNCMS_TLS_KEY'),...(env.SNCMS_DEMO_PASSWORD?{initialDemoPassword:env.SNCMS_DEMO_PASSWORD}:{}),syntheticOnly:true});
+ const runtime=await startOffline({root:dirname(fileURLToPath(import.meta.url)),dataDir:required('SNCMS_DATA_DIR'),origin:required('SNCMS_ORIGIN'),bind:env.SNCMS_BIND??'127.0.0.1',certPath:required('SNCMS_TLS_CERT'),keyPath:required('SNCMS_TLS_KEY'),...(env.SNCMS_DEMO_PASSWORD?{initialDemoPassword:env.SNCMS_DEMO_PASSWORD}:{}),...(env.SNCMS_BACKUP_DIR?{backupDir:env.SNCMS_BACKUP_DIR}:{}),...(env.SNCMS_BACKUP_KEY_FILE?{backupKeyPath:env.SNCMS_BACKUP_KEY_FILE}:{}),syntheticOnly:true});
  console.log('SNCMS synthetic local server ready');for(const event of ['SIGTERM','SIGINT'] as const)process.once(event,()=>{void runtime.close().then(()=>process.exit(0))});
 }
