@@ -545,6 +545,35 @@ export const migrations: readonly Migration[] = [{
  `CREATE TRIGGER match_ref_no_delete BEFORE DELETE ON match_card_ref BEGIN SELECT RAISE(ABORT,'MATCH_IMMUTABLE'); END`
  ],
  down:['DROP TABLE match_card_ref','DROP TABLE shared_match_rev']
+},{
+ version:19,name:'chief-approval-and-correction',
+ up:[
+ `CREATE TABLE round_approval (
+  id TEXT PRIMARY KEY NOT NULL, attempt_id TEXT NOT NULL REFERENCES round_attempt(id), match_id TEXT NOT NULL UNIQUE REFERENCES shared_match_rev(id),
+  revision INTEGER NOT NULL CHECK(revision>0), input_digest TEXT NOT NULL, approver_id TEXT NOT NULL REFERENCES user_account(id),
+  reason_code TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(attempt_id,revision)
+ ) STRICT`,
+ `CREATE TABLE round_score_rev (
+  id TEXT PRIMARY KEY NOT NULL, approval_id TEXT NOT NULL REFERENCES round_approval(id), round_slot_id TEXT NOT NULL REFERENCES round_slot(id),
+  slot TEXT NOT NULL CHECK(slot IN('A','B','SOLO')), score INTEGER NOT NULL CHECK(score BETWEEN 0 AND 250), violation_count INTEGER NOT NULL CHECK(violation_count>=0),
+  count_in_ranking INTEGER NOT NULL CHECK(count_in_ranking IN(0,1)), breakdown_json TEXT NOT NULL CHECK(json_valid(breakdown_json)), UNIQUE(approval_id,slot), UNIQUE(approval_id,round_slot_id)
+ ) STRICT`,
+ `CREATE TABLE round_correction_request (
+  id TEXT PRIMARY KEY NOT NULL, attempt_id TEXT NOT NULL REFERENCES round_attempt(id), prior_approval_id TEXT REFERENCES round_approval(id),
+  match_id TEXT REFERENCES shared_match_rev(id), state TEXT NOT NULL CHECK(state IN('OPEN','CLOSED')), requested_by TEXT NOT NULL REFERENCES user_account(id),
+  reason_code TEXT NOT NULL, decision_ref TEXT NOT NULL, created_at TEXT NOT NULL, closed_at TEXT
+ ) STRICT`,
+ `CREATE UNIQUE INDEX one_open_round_correction ON round_correction_request(attempt_id) WHERE state='OPEN'`,
+ `CREATE TRIGGER approval_scope BEFORE INSERT ON round_approval WHEN NOT EXISTS(SELECT 1 FROM shared_match_rev m JOIN round_attempt a ON a.id=m.attempt_id WHERE m.id=NEW.match_id AND m.attempt_id=NEW.attempt_id AND m.input_digest=NEW.input_digest AND m.status='MATCHED' AND a.state='ENDED') BEGIN SELECT RAISE(ABORT,'APPROVAL_SCOPE'); END`,
+ `CREATE TRIGGER score_slot_scope BEFORE INSERT ON round_score_rev WHEN NOT EXISTS(SELECT 1 FROM round_approval p JOIN round_attempt a ON a.id=p.attempt_id JOIN round_slot s ON s.round_id=a.round_id JOIN category c ON c.id=a.category_id AND c.season_id=a.season_id WHERE p.id=NEW.approval_id AND s.id=NEW.round_slot_id AND s.slot=NEW.slot AND s.count_in_ranking=NEW.count_in_ranking AND NEW.score<=c.max_round_score) BEGIN SELECT RAISE(ABORT,'SCORE_SLOT_SCOPE'); END`,
+ `CREATE TRIGGER approval_immutable BEFORE UPDATE ON round_approval BEGIN SELECT RAISE(ABORT,'APPROVAL_IMMUTABLE'); END`,
+ `CREATE TRIGGER approval_no_delete BEFORE DELETE ON round_approval BEGIN SELECT RAISE(ABORT,'APPROVAL_IMMUTABLE'); END`,
+ `CREATE TRIGGER score_immutable BEFORE UPDATE ON round_score_rev BEGIN SELECT RAISE(ABORT,'SCORE_IMMUTABLE'); END`,
+ `CREATE TRIGGER score_no_delete BEFORE DELETE ON round_score_rev BEGIN SELECT RAISE(ABORT,'SCORE_IMMUTABLE'); END`,
+ `CREATE TRIGGER correction_immutable BEFORE UPDATE ON round_correction_request WHEN OLD.state='CLOSED' OR NEW.state<>'CLOSED' OR OLD.id<>NEW.id OR OLD.attempt_id<>NEW.attempt_id OR OLD.reason_code<>NEW.reason_code OR OLD.decision_ref<>NEW.decision_ref OR OLD.requested_by<>NEW.requested_by OR NEW.closed_at IS NULL BEGIN SELECT RAISE(ABORT,'CORRECTION_IMMUTABLE'); END`,
+ `CREATE TRIGGER correction_no_delete BEFORE DELETE ON round_correction_request BEGIN SELECT RAISE(ABORT,'CORRECTION_IMMUTABLE'); END`
+ ],
+ down:['DROP TABLE round_correction_request','DROP TABLE round_score_rev','DROP TABLE round_approval']
 }];
 const ledger = `CREATE TABLE IF NOT EXISTS schema_migration (
   version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL

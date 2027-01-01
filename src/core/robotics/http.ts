@@ -1,6 +1,7 @@
 import {Hono} from 'hono';import {getCookie} from 'hono/cookie';
 import type {AuthOptions} from '../auth/http.ts';import type {Database} from '../db/port.ts';
 import {readOwnCard,writeOwnCard,type CardCommand} from './cards.ts';
+import {chiefRoundContext,requestCorrection,approveRound} from './approval.ts';
 import {readReconciliation,refreshReconciliation} from './reconciliation.ts';
 export interface RoboticsRuntime{db:Database;authority:'LOCAL'|'CLOUD';syntheticOnly:true}
 export function roboticsRoutes(options:AuthOptions,runtime:RoboticsRuntime){
@@ -27,6 +28,26 @@ export function roboticsRoutes(options:AuthOptions,runtime:RoboticsRuntime){
  app.get('/tasks/:taskId/attempts/:attemptId/reconciliation',async c=>{
    const token=getCookie(c,cookie),p=token?await options.service.authenticate(token):null;if(!p)return c.json({error:'UNAUTHENTICATED'},401);
    try{return c.json(await readReconciliation(runtime.db,p,c.req.param('taskId'),c.req.param('attemptId'),runtime.authority))}catch{return c.json({error:'NOT_FOUND'},404)}
+ });
+ app.get('/tasks/:taskId/chief',async c=>{
+   const token=getCookie(c,cookie),p=token?await options.service.authenticate(token):null;if(!p)return c.json({error:'UNAUTHENTICATED'},401);
+   try{return c.json(await chiefRoundContext(runtime.db,p,c.req.param('taskId'),runtime.authority))}catch{return c.json({error:'NOT_FOUND'},404)}
+ });
+ app.post('/tasks/:taskId/attempts/:attemptId/:action',async c=>{
+   const token=getCookie(c,cookie),p=token?await options.service.authenticate(token):null;if(!p)return c.json({error:'UNAUTHENTICATED'},401);
+   if(c.req.header('Origin')!==options.origin)return c.json({error:'FORBIDDEN'},403);
+   if(!c.req.header('Content-Type')?.toLowerCase().startsWith('application/json'))return c.json({error:'INVALID_REQUEST'},400);
+   const raw=await c.req.text();if(raw.length>2048)return c.json({error:'INVALID_REQUEST'},400);
+   let b:unknown;try{b=JSON.parse(raw)}catch{return c.json({error:'INVALID_REQUEST'},400)}
+   if(!b||typeof b!=='object'||Array.isArray(b))return c.json({error:'INVALID_REQUEST'},400);
+   const v=b as Record<string,unknown>,task=c.req.param('taskId'),attempt=c.req.param('attemptId');
+   if(c.req.param('action')==='refresh'&&Object.keys(v).length===0){try{return c.json(await refreshReconciliation(runtime.db,p,task,attempt,runtime.authority))}catch{return c.json({error:'REVIEW_REQUIRED'},409)}}
+   if(!Number.isSafeInteger(v.expectedApprovalRevision)||typeof v.reasonCode!=='string')return c.json({error:'INVALID_REQUEST'},400);
+   try{
+    if(c.req.param('action')==='approve'&&Object.keys(v).length===5&&typeof v.matchId==='string'&&typeof v.inputDigest==='string'&&Number.isSafeInteger(v.matchRevision))return c.json(await approveRound(runtime.db,p,task,attempt,{matchId:v.matchId,matchRevision:v.matchRevision as number,inputDigest:v.inputDigest,expectedApprovalRevision:v.expectedApprovalRevision as number,reasonCode:v.reasonCode},runtime.authority),201);
+    if(c.req.param('action')==='correction'&&Object.keys(v).length===4&&typeof v.decisionRef==='string'&&v.reviewedOutsideSystem===true)return c.json(await requestCorrection(runtime.db,p,task,attempt,{decisionRef:v.decisionRef,reviewedOutsideSystem:true,expectedApprovalRevision:v.expectedApprovalRevision as number,reasonCode:v.reasonCode},runtime.authority),201);
+    return c.json({error:'INVALID_REQUEST'},400);
+   }catch(e){return c.json({error:e instanceof Error&&e.message==='NOT_FOUND'?'NOT_FOUND':'REVIEW_REQUIRED'},e instanceof Error&&e.message==='NOT_FOUND'?404:409)}
  });
  return app;
 }

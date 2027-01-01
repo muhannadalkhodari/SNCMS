@@ -1,4 +1,5 @@
 import {useEffect,useState} from 'react';
+import {ChiefCard} from './ChiefCard.tsx';
 import type {CardPayload} from '../core/robotics/card-payload.ts';
 import type {RobotSlot,RoundKind} from '../core/robotics/cleanup.ts';
 import type {RobotCategory} from '../core/robotics/animals.ts';
@@ -31,9 +32,9 @@ function TeamEditor({t,update,limit}:{t:TeamFacts;update:(x:TeamFacts)=>void;lim
  </fieldset>
 }
 export function JudgeCard({taskId,onClose}:{taskId:string;onClose:()=>void}){
- const [ctx,setCtx]=useState<Context|null>(null),[payload,setPayload]=useState<CardPayload|null>(null),[error,setError]=useState(''),[receipt,setReceipt]=useState<Receipt|null>(null),[busy,setBusy]=useState(false),[pending,setPending]=useState<CardCommand|null>(null),[dirty,setDirty]=useState(false),[match,setMatch]=useState<MatchView|null>(null);
+ const [ctx,setCtx]=useState<Context|null>(null),[payload,setPayload]=useState<CardPayload|null>(null),[error,setError]=useState(''),[receipt,setReceipt]=useState<Receipt|null>(null),[busy,setBusy]=useState(false),[pending,setPending]=useState<CardCommand|null>(null),[dirty,setDirty]=useState(false),[match,setMatch]=useState<MatchView|null>(null),[chief,setChief]=useState(false);
  const url='/api/v1/robotics/tasks/'+encodeURIComponent(taskId)+'/card';
- async function read(){setBusy(true);setError('');try{const r=await fetch(url,{credentials:'same-origin',cache:'no-store'});if(!r.ok)throw Error();const data=await r.json() as Context;setCtx(data);setPayload(data.payload??initial(data.allowedSlots));setPending(null);setDirty(false);setReceipt(null);setMatch(null)}catch{setError('تعذر تحميل البطاقة أو لا توجد صلاحية نشطة.')}finally{setBusy(false)}}
+ async function read(){setBusy(true);setError('');try{const r=await fetch(url,{credentials:'same-origin',cache:'no-store'});if(r.status===404){setChief(true);return}if(!r.ok)throw Error();const data=await r.json() as Context;setCtx(data);setPayload(data.payload??initial(data.allowedSlots));setPending(null);setDirty(false);setReceipt(null);setMatch(null)}catch{setError('تعذر تحميل البطاقة أو لا توجد صلاحية نشطة.')}finally{setBusy(false)}}
  useEffect(()=>{void read()},[taskId]);
  function change(p:CardPayload){setPayload(p);setDirty(true);setReceipt(null)}
  async function write(state:'DRAFT'|'SUBMITTED'){
@@ -45,6 +46,7 @@ export function JudgeCard({taskId,onClose}:{taskId:string;onClose:()=>void}){
   }catch{setError('لا يوجد تأكيد حفظ. أعد إرسال الطلب نفسه عندما يعود الاتصال.')}finally{setBusy(false)}
  }
  async function refreshMatch(){if(!ctx)return;try{const response=await fetch('/api/v1/robotics/tasks/'+encodeURIComponent(taskId)+'/attempts/'+encodeURIComponent(ctx.attemptId)+'/reconciliation',{credentials:'same-origin',cache:'no-store'});if(!response.ok)throw Error();setMatch(await response.json() as MatchView)}catch{setError('تعذر التأكد من المطابقة حالياً.')}}
+ if(chief)return <ChiefCard taskId={taskId} onClose={onClose}/>;
  if(!ctx||!payload)return <section className="panel" id="judge-card"><button className="secondary" onClick={onClose}>إغلاق</button><p role="status">{error||'تحميل البطاقة…'}</p></section>;
  const s=payload.shared,limit=ctx.kind==='SKILLS'?240:150;
  const setShared=(value:CardPayload['shared'])=>change({...payload,shared:value});

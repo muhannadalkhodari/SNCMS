@@ -41,6 +41,8 @@ export async function writeOwnCard(db:Database,p:Principal,input:CardCommand,aut
  const receipt=async()=>{const match=(await db.query<CardRevision>(stmt('SELECT * FROM judge_card_rev WHERE author_id=? AND epoch_id=? AND client_command_uuid=?',p.userId,a.epoch_id,input.commandUuid)))[0];if(!match)return null;if(match.digest!==digest)throw Error('CARD_COMMAND_CONFLICT');return {revisionId:match.id,revision:match.num,state:match.state,digest:match.digest,replayed:true,preview}};
  const existing=await receipt();if(existing)return existing;
  if(a.state!=='RUNNING'&&a.state!=='ENDED'||input.state==='SUBMITTED'&&a.state!=='ENDED')throw Error('ATTEMPT_STATE_REVIEW');
+ const approved=(await db.query<{id:string}>(stmt('SELECT id FROM round_approval WHERE attempt_id=? ORDER BY revision DESC LIMIT 1',a.attempt_id)))[0];
+ if(approved&&!(await db.query(stmt("SELECT id FROM round_correction_request WHERE attempt_id=? AND prior_approval_id=? AND state='OPEN'",a.attempt_id,approved.id))).length)throw Error('CORRECTION_REQUIRED');
  const {card,head}=await cardHead(db,a);
  if((head?.num??0)!==input.expectedRevision)throw Error('STALE_CARD_REVISION');
  const cardId=card?.id??crypto.randomUUID(),id=crypto.randomUUID(),guard=crypto.randomUUID(),at=now.toISOString(),num=input.expectedRevision+1;
@@ -52,6 +54,7 @@ export async function writeOwnCard(db:Database,p:Principal,input:CardCommand,aut
     JOIN session s ON s.user_id=j.user_id AND s.id=? JOIN user_account u ON u.id=j.user_id
     WHERE j.id=? AND j.user_id=? AND j.state='ACTIVE' AND t.state='ACTIVE' AND t.assigned_user_id=j.user_id AND r.role_code='ROBOTICS_JUDGE' AND r.state='ACTIVE' AND (r.valid_until IS NULL OR r.valid_until>?)
     AND s.revoked_at IS NULL AND s.expires_at>? AND u.state='ACTIVE' AND e.state='ACTIVE' AND e.authority=? AND a.state IN('RUNNING','ENDED') AND (?='DRAFT' OR a.state='ENDED')
+    AND (NOT EXISTS(SELECT 1 FROM round_approval p WHERE p.attempt_id=a.id) OR EXISTS(SELECT 1 FROM round_correction_request q WHERE q.attempt_id=a.id AND q.state='OPEN' AND q.prior_approval_id=(SELECT id FROM round_approval p WHERE p.attempt_id=a.id ORDER BY p.revision DESC LIMIT 1)))
     AND COALESCE((SELECT MAX(v.num) FROM judge_card c JOIN judge_card_rev v ON v.card_id=c.id WHERE c.assignment_id=j.id),0)=?
   ) THEN 1 ELSE 0 END`,guard,p.sessionId,a.id,p.userId,at,at,authority,input.state,input.expectedRevision),
   ...(!card?[stmt('INSERT INTO judge_card(id,assignment_id,attempt_id,created_at) VALUES(?,?,?,?)',cardId,a.id,a.attempt_id,at)]:[]),
