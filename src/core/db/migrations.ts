@@ -219,6 +219,30 @@ export const migrations: readonly Migration[] = [{
     `CREATE TRIGGER roster_review_no_delete BEFORE DELETE ON roster_review BEGIN SELECT RAISE(ABORT,'ROSTER_REVIEW_IMMUTABLE'); END`
   ],
   down:['DROP TABLE write_guard','DROP TABLE change_request','DROP TABLE supervisor_assignment','DROP TABLE roster_member','DROP TABLE roster_review']
+},{
+  version: 8, name: 'manual-payment-and-contact-ledger',
+  up:[
+    `CREATE TABLE payment (
+      id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id), team_id TEXT NOT NULL,
+      review_revision INTEGER NOT NULL CHECK(review_revision>0), status TEXT NOT NULL CHECK(status IN('PENDING','CONFIRMED','EXCEPTION','REVERSED')),
+      amount_minor INTEGER CHECK(amount_minor>=0), currency TEXT, evidence_ref TEXT, reason_code TEXT NOT NULL,
+      actor_id TEXT NOT NULL REFERENCES user_account(id), created_at TEXT NOT NULL,
+      FOREIGN KEY(season_id,team_id) REFERENCES team(season_id,id), UNIQUE(team_id,review_revision),
+      CHECK(status<>'CONFIRMED' OR (amount_minor IS NOT NULL AND currency IS NOT NULL AND evidence_ref IS NOT NULL))
+    ) STRICT`,
+    `CREATE TRIGGER payment_no_update BEFORE UPDATE ON payment BEGIN SELECT RAISE(ABORT,'PAYMENT_APPEND_ONLY'); END`,
+    `CREATE TRIGGER payment_no_delete BEFORE DELETE ON payment BEGIN SELECT RAISE(ABORT,'PAYMENT_APPEND_ONLY'); END`,
+    `CREATE TABLE contact_event (
+      id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id), team_id TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK(kind IN('FEE_INFO_SENT','FORM2_LINK_SENT','FOLLOWUP_NEEDED','CONTACT_VERIFIED')),
+      channel TEXT NOT NULL CHECK(channel IN('WHATSAPP','EMAIL','PHONE','IN_PERSON','OTHER')),
+      actor_id TEXT NOT NULL REFERENCES user_account(id), occurred_at TEXT NOT NULL, created_at TEXT NOT NULL,
+      FOREIGN KEY(season_id,team_id) REFERENCES team(season_id,id)
+    ) STRICT`,
+    `CREATE TRIGGER contact_no_update BEFORE UPDATE ON contact_event BEGIN SELECT RAISE(ABORT,'CONTACT_APPEND_ONLY'); END`,
+    `CREATE TRIGGER contact_no_delete BEFORE DELETE ON contact_event BEGIN SELECT RAISE(ABORT,'CONTACT_APPEND_ONLY'); END`
+  ],
+  down:['DROP TABLE contact_event','DROP TABLE payment']
 }];
 const ledger = `CREATE TABLE IF NOT EXISTS schema_migration (
   version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL

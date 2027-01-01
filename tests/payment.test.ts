@@ -1,0 +1,36 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {SqliteDatabase} from '../src/local/db/sqlite.ts';
+import {migrate} from '../src/core/db/migrations.ts';
+import {stmt,type Database} from '../src/core/db/port.ts';
+import {AuthService,provisionUser} from '../src/core/auth/service.ts';
+import {randomHex} from '../src/core/auth/crypto.ts';
+import {recordPayment,recordManualContact,hasVerifiedPayment} from '../src/core/registration/payment.ts';
+import {Miniflare} from 'miniflare';
+import {D1DatabaseAdapter,type D1Binding} from '../src/worker/db/d1.ts';
+async function scenario(db:Database){
+ const now=new Date(),at=now.toISOString(),pw=randomHex(16);await migrate(db,at);
+ const fin=await provisionUser(db,'finance.test',pw),reg=await provisionUser(db,'register.test',pw),service=new AuthService(db);
+ await db.batch([stmt('INSERT INTO season(id,slug,title,status,timezone,created_at) VALUES(?,?,?,?,?,?)','s','test','Test','DRAFT','UTC',at),stmt('INSERT INTO category(id,season_id,code,label,min_roster,max_roster,max_round_score,age_rule,grade_rule,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)','c','s','SCHOOL','Synthetic',3,6,200,'t','t',at),stmt('INSERT INTO authority_epoch(id,season_id,epoch_no,authority,state,started_at) VALUES(?,?,?,?,?,?)','e','s',1,'LOCAL','ACTIVE',at),stmt('INSERT INTO team(id,season_id,category_id,team_code,initial_name,match_key,expected_size,registration_status,created_at) VALUES(?,?,?,?,?,?,?,?,?)','t','s','c','T-test','Test','test',3,'CANDIDATE',at),...[[fin,'FINANCE'],[reg,'REGISTRATION']].map(([u,r],i)=>stmt('INSERT INTO role_assignment(id,user_id,role_code,season_id,category_id,state,created_at,created_by) VALUES(?,?,?,?,?,?,?,?)','g'+i,u!,r!,'s','c','ACTIVE',at,fin))]);
+ const f=await service.login('finance.test',pw),r=await service.login('register.test',pw);if(f.kind!=='ok'||r.kind!=='ok')throw Error();
+ const contact={teamId:'t',epochId:'e',kind:'FEE_INFO_SENT' as const,channel:'WHATSAPP' as const,occurredAt:at};
+ await recordManualContact(db,r.principal,contact);
+ await assert.rejects(recordManualContact(db,r.principal,{...contact,kind:'FORM2_LINK_SENT'}),/PAYMENT_REQUIRED/);
+ const p={teamId:'t',epochId:'e',expectedRevision:0,status:'CONFIRMED' as const,amountMinor:100,currency:'SYP',evidenceRef:'synthetic-receipt',reasonCode:'TEST_CONFIRM'};
+ await assert.rejects(recordPayment(db,r.principal,p),/NOT_FOUND/);
+ await assert.rejects(recordPayment(db,f.principal,{...p,evidenceRef:null}),/EVIDENCE/);
+ await assert.rejects(recordPayment(db,f.principal,{...p,status:'EXCEPTION'}),/EXCEPTION_REQUIRES/);
+ const saved=await recordPayment(db,f.principal,p);
+ assert.equal(saved.revision,1);assert.equal(await hasVerifiedPayment(db,'t','s'),true);
+ await recordManualContact(db,r.principal,{...contact,kind:'FORM2_LINK_SENT'});
+ await assert.rejects(recordPayment(db,f.principal,p),/STALE_PAYMENT/);
+ await assert.rejects(recordPayment(db,f.principal,{...p,expectedRevision:1}),/REVERSE_BEFORE_CORRECTION/);
+ await recordPayment(db,f.principal,{...p,status:'REVERSED',expectedRevision:1,amountMinor:null,currency:null,evidenceRef:null,reasonCode:'TEST_REVERSE'});
+ assert.equal(await hasVerifiedPayment(db,'t','s'),false);
+ assert.equal((await db.query(stmt('SELECT id FROM payment'))).length,2);
+ assert.equal((await db.query(stmt('SELECT id FROM contact_event'))).length,2);
+ assert.equal((await db.query(stmt('SELECT id FROM audit_event'))).length,4);
+ await assert.rejects(db.batch([stmt('DELETE FROM payment')]),/APPEND_ONLY/);
+}
+test('SQLite manual payment, contact prerequisite, role and reversal',async()=>{const db=new SqliteDatabase(':memory:');try{await scenario(db)}finally{db.close()}});
+test('D1 manual payment, contact prerequisite, role and reversal',async()=>{const mf=new Miniflare({host:'127.0.0.1',port:0,cf:false,enableDevRegistry:false,telemetry:{enabled:false},workers:[{config:{name:'pay-test',compatibilityDate:'2026-12-01',manifest:{mainModule:'worker.mjs',modules:{'worker.mjs':{type:'esm',contents:'export default {fetch(){return new Response("ok")}}'}}},env:{DB:{type:'d1',id:'00000000-0000-0000-0000-000000000000'}}}}]});try{await scenario(new D1DatabaseAdapter(await mf.getD1Database('DB') as unknown as D1Binding))}finally{await mf.dispose()}});

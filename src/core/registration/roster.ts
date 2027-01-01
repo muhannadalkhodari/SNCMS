@@ -3,6 +3,7 @@ import {permits} from '../access/policy.ts';
 import {auditInsert} from '../access/audit.ts';
 import {stmt,type Database,type Statement} from '../db/port.ts';
 import {decryptPayload,encryptPayload,type ImportKeys} from './crypto.ts';
+import {hasVerifiedPayment} from './payment.ts';
 import {assessRoster,type VerifiedEvidence} from './eligibility.ts';
 import type {RosterPayload} from './form2.ts';
 type Stored={team_id:string;season_id:string;category_id:string;category_code:'SCHOOL'|'UNI';min_roster:number;max_roster:number;age_ref_date:string|null;rule_version_id:string|null;revision:number;roster_status:string;registration_status:string;submission_id:string;submission_state:string;source_key:string;identity_key:string;fingerprint:string;encrypted_payload:string};
@@ -40,22 +41,23 @@ export async function reviewRoster(db:Database,keys:ImportKeys,principal:Princip
   return {reviewId,teamRevision:revision,...assessment};
 }
 /** Explicit lock by an authorized reviewer of the very latest eligible review.
- * Finance/consent evidence is supplied by trusted internal service only; there is deliberately no HTTP approval route until their persisted gates exist. */
-export async function lockRoster(db:Database,keys:ImportKeys,principal:Principal,input:{submissionId:string;reviewId:string;expectedTeamRevision:number;epochId:string;verifiedPayment:boolean;verifiedConsent:boolean},now=new Date()){
+ * Finance is checked from the persisted ledger; consent evidence is supplied by trusted internal service only; there is deliberately no HTTP approval route until their persisted gates exist. */
+export async function lockRoster(db:Database,keys:ImportKeys,principal:Principal,input:{submissionId:string;reviewId:string;expectedTeamRevision:number;epochId:string;verifiedConsent:boolean},now=new Date()){
   const r=await load(db,input.submissionId);
   if(!r||!await permits(db,principal,'registration.review',{seasonId:r.season_id,categoryId:r.category_id},now))throw Error('NOT_FOUND');
-  if(!input.verifiedPayment||!input.verifiedConsent)throw Error('PREREQUISITES_REQUIRED');
+  if(!await hasVerifiedPayment(db,r.team_id,r.season_id)||!input.verifiedConsent)throw Error('PREREQUISITES_REQUIRED');
   const reviewed=(await db.query<{id:string;decision:string;revision:number;rule_version_id:string}>(stmt('SELECT id,decision,revision,rule_version_id FROM roster_review WHERE submission_id=? ORDER BY revision DESC LIMIT 1',r.submission_id)))[0];
   if(!reviewed||reviewed.id!==input.reviewId||reviewed.decision!=='ELIGIBLE'||reviewed.revision!==r.revision||reviewed.rule_version_id!==r.rule_version_id||r.revision!==input.expectedTeamRevision||r.roster_status!=='REVIEW'||r.submission_state!=='SUBMITTED'||!r.rule_version_id)throw Error('LOCK_REVIEW_REQUIRED');
   const payload=await decryptPayload(keys,[r.season_id,r.source_key,r.identity_key,r.fingerprint].join(':'),r.encrypted_payload) as RosterPayload;
   const reviewId=crypto.randomUUID(),revision=r.revision+1,at=now.toISOString();
   const g=writeScopeGuard(r,principal,input.epochId,at,'SEASON_ADMIN',r.revision);
-  const commands:Statement[]=[g.check,stmt('INSERT INTO roster_review(id,season_id,team_id,submission_id,revision,decision,reason_codes,reviewer_id,rule_version_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)',reviewId,r.season_id,r.team_id,r.submission_id,revision,'LOCKED','[]',principal.userId,r.rule_version_id,at)];
+  const financeGuardId=crypto.randomUUID();
+  const commands:Statement[]=[g.check,stmt("INSERT INTO write_guard(id,ok) SELECT ?,CASE WHEN (SELECT status FROM payment WHERE team_id=? AND season_id=? ORDER BY review_revision DESC LIMIT 1) IN('CONFIRMED','EXCEPTION') THEN 1 ELSE 0 END",financeGuardId,r.team_id,r.season_id),stmt('INSERT INTO roster_review(id,season_id,team_id,submission_id,revision,decision,reason_codes,reviewer_id,rule_version_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)',reviewId,r.season_id,r.team_id,r.submission_id,revision,'LOCKED','[]',principal.userId,r.rule_version_id,at)];
   for(const [index,member] of payload.members.entries()){
     const id=crypto.randomUUID();commands.push(stmt('INSERT INTO roster_member(id,season_id,team_id,review_id,ordinal,encrypted_member,created_at) VALUES(?,?,?,?,?,?,?)',id,r.season_id,r.team_id,reviewId,index+1,await encryptPayload(keys,[r.season_id,r.team_id,reviewId,id].join(':'),member),at));
   }
   if(payload.supervisor){const id=crypto.randomUUID();commands.push(stmt('INSERT INTO supervisor_assignment(id,season_id,team_id,review_id,encrypted_supervisor,created_at) VALUES(?,?,?,?,?,?)',id,r.season_id,r.team_id,reviewId,await encryptPayload(keys,[r.season_id,r.team_id,reviewId,id].join(':'),payload.supervisor),at));}
-  commands.push(stmt("UPDATE roster_submission SET state='ACCEPTED',revision=revision+1 WHERE id=? AND state='SUBMITTED'",r.submission_id),stmt("UPDATE team SET final_name=COALESCE(?,initial_name),roster_status='LOCKED',registration_status='ACCEPTED',revision=? WHERE id=? AND revision=?",payload.finalName,revision,r.team_id,r.revision),await auditInsert({seasonId:r.season_id,epochId:input.epochId,actorId:principal.userId,action:'ROSTER_LOCK',targetKind:'TEAM',targetId:r.team_id,priorRevision:r.revision,newRevision:revision,reasonCode:'APPROVED_REVIEW',at}),g.finish);
+  commands.push(stmt("UPDATE roster_submission SET state='ACCEPTED',revision=revision+1 WHERE id=? AND state='SUBMITTED'",r.submission_id),stmt("UPDATE team SET final_name=COALESCE(?,initial_name),roster_status='LOCKED',registration_status='ACCEPTED',revision=? WHERE id=? AND revision=?",payload.finalName,revision,r.team_id,r.revision),await auditInsert({seasonId:r.season_id,epochId:input.epochId,actorId:principal.userId,action:'ROSTER_LOCK',targetKind:'TEAM',targetId:r.team_id,priorRevision:r.revision,newRevision:revision,reasonCode:'APPROVED_REVIEW',at}),stmt('DELETE FROM write_guard WHERE id=?',financeGuardId),g.finish);
   await db.batch(commands);
   return {reviewId,teamRevision:revision};
 }

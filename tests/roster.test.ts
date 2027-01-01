@@ -33,7 +33,9 @@ async function scenario(db:Database){
  assert.equal((await db.query(stmt('SELECT id FROM roster_review'))).length,0);
  const review=await reviewRoster(db,keys,admin.principal,{submissionId:'roster',expectedTeamRevision:1,epochId:'e',evidence});
  assert.equal(review.status,'ELIGIBLE');
- const lock={submissionId:'roster',reviewId:review.reviewId,expectedTeamRevision:2,epochId:'e',verifiedPayment:true,verifiedConsent:true};
+ const lock={submissionId:'roster',reviewId:review.reviewId,expectedTeamRevision:2,epochId:'e',verifiedConsent:true};
+ await assert.rejects(lockRoster(db,keys,admin.principal,lock),/PREREQUISITES/);
+ await db.batch([stmt('INSERT INTO payment(id,season_id,team_id,review_revision,status,amount_minor,currency,evidence_ref,reason_code,actor_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)','pay','s','t',1,'CONFIRMED',100,'SYP','synthetic-receipt','FIXTURE',a,at)]);
  await assert.rejects(lockRoster(db,keys,admin.principal,{...lock,verifiedConsent:false}),/PREREQUISITES/);
  const final=await lockRoster(db,keys,admin.principal,lock);assert.equal(final.teamRevision,3);
  assert.equal((await db.query(stmt('SELECT roster_status,final_name FROM team')))[0]?.roster_status,'LOCKED');
