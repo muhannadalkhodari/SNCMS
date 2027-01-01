@@ -290,6 +290,42 @@ export const migrations: readonly Migration[] = [{
     `CREATE UNIQUE INDEX one_running_import ON import_checkpoint(season_id,source_key,source_kind) WHERE state='RUNNING'`
   ],
   down:['DROP TABLE import_checkpoint']
+},{
+  version: 11, name: 'versioned-submission-evidence',
+  up:[
+    `CREATE TABLE submission (
+      id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id), team_id TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK(kind IN('PROFILE','ENGINEERING','RESEARCH_REPORT','RESEARCH_SLIDES','SOCIAL_C1','SOCIAL_C2','SOCIAL_C3','SOCIAL_C4')),
+      created_at TEXT NOT NULL, FOREIGN KEY(season_id,team_id) REFERENCES team(season_id,id), UNIQUE(team_id,kind), UNIQUE(season_id,id)
+    ) STRICT`,
+    `CREATE TABLE submission_rev (
+      id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id), submission_id TEXT NOT NULL,
+      number INTEGER NOT NULL CHECK(number>0), source_at TEXT, received_at TEXT NOT NULL,
+      time_provenance TEXT NOT NULL CHECK(time_provenance IN('PROVIDER_VERIFIED','MANUAL_EVIDENCE','UNVERIFIED')),
+      file_id TEXT, links_json TEXT NOT NULL CHECK(json_valid(links_json)), evidence_ref TEXT NOT NULL,
+      rule_version_id TEXT NOT NULL, actor_id TEXT NOT NULL REFERENCES user_account(id),
+      FOREIGN KEY(season_id,submission_id) REFERENCES submission(season_id,id),
+      FOREIGN KEY(season_id,file_id) REFERENCES file_ref(season_id,id),
+      FOREIGN KEY(season_id,rule_version_id) REFERENCES rule_version(season_id,id),
+      UNIQUE(submission_id,number), UNIQUE(season_id,id)
+    ) STRICT`,
+    `CREATE TABLE submission_verification (
+      id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id), submission_rev_id TEXT NOT NULL,
+      revision INTEGER NOT NULL CHECK(revision>0), reviewer_id TEXT NOT NULL REFERENCES user_account(id),
+      accessibility TEXT NOT NULL CHECK(accessibility IN('VALID','INVALID','REVIEW_REQUIRED')),
+      deadline_status TEXT NOT NULL CHECK(deadline_status IN('ON_TIME','LATE_24H','RECOVERY_ZERO','MISSED','REVIEW_REQUIRED')),
+      completion_candidate INTEGER NOT NULL CHECK(completion_candidate IN(0,1)),
+      reason_code TEXT NOT NULL, checked_at TEXT NOT NULL,
+      FOREIGN KEY(season_id,submission_rev_id) REFERENCES submission_rev(season_id,id), UNIQUE(submission_rev_id,revision)
+    ) STRICT`,
+    `CREATE TRIGGER submission_rev_no_update BEFORE UPDATE ON submission_rev BEGIN SELECT RAISE(ABORT,'SUBMISSION_IMMUTABLE'); END`,
+    `CREATE TRIGGER submission_rev_no_delete BEFORE DELETE ON submission_rev BEGIN SELECT RAISE(ABORT,'SUBMISSION_IMMUTABLE'); END`,
+    `CREATE TRIGGER submission_verify_no_update BEFORE UPDATE ON submission_verification BEGIN SELECT RAISE(ABORT,'VERIFICATION_IMMUTABLE'); END`,
+    `CREATE TRIGGER submission_verify_no_delete BEFORE DELETE ON submission_verification BEGIN SELECT RAISE(ABORT,'VERIFICATION_IMMUTABLE'); END`,
+    `CREATE TRIGGER approved_milestone_no_update BEFORE UPDATE ON milestone WHEN EXISTS(SELECT 1 FROM rule_version r WHERE r.id=OLD.rule_version_id AND r.approval_status='APPROVED') BEGIN SELECT RAISE(ABORT,'MILESTONE_IMMUTABLE'); END`,
+    `CREATE TRIGGER approved_milestone_no_delete BEFORE DELETE ON milestone WHEN EXISTS(SELECT 1 FROM rule_version r WHERE r.id=OLD.rule_version_id AND r.approval_status='APPROVED') BEGIN SELECT RAISE(ABORT,'MILESTONE_IMMUTABLE'); END`
+  ],
+  down:['DROP TRIGGER approved_milestone_no_update','DROP TRIGGER approved_milestone_no_delete','DROP TABLE submission_verification','DROP TABLE submission_rev','DROP TABLE submission']
 }];
 const ledger = `CREATE TABLE IF NOT EXISTS schema_migration (
   version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL

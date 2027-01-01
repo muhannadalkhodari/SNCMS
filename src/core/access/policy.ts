@@ -6,6 +6,7 @@ export const roles = {
   REGISTRATION:['registration.write','registration.read','finance.status','inspection.read'],
   FINANCE:['finance.write','finance.review','finance.status'],
   SCHEDULER:['schedule.write','schedule.read','submission.status','inspection.read'],
+  DELIVERY:['submission.write','submission.read'],
   INSPECTOR:['inspection.write','inspection.read','submission.status'],
   ROBOTICS_JUDGE:['robotics.observe','robotics.submit','inspection.read','submission.status'],
   STATION:['station.observe'],
