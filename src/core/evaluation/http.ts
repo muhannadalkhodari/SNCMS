@@ -9,6 +9,7 @@ import {Hono} from 'hono';import {getCookie} from 'hono/cookie';import type {Aut
 export interface EvaluationRuntime {db:Database;authority:'LOCAL'|'CLOUD';syntheticOnly:true}
 export function evaluationRoutes(options:AuthOptions,runtime:EvaluationRuntime){
  if(!runtime.syntheticOnly)throw Error('EVALUATION_RUNTIME_NOT_ACCEPTED');
+ const publicCache=new Map<string,{until:number;body:Promise<string|null>}>();
  const app=new Hono(),cookie=options.secureCookies?'__Host-sncms_session':'sncms_dev_session';
  app.get('/tasks/:taskId',async c=>{const token=getCookie(c,cookie),p=token?await options.service.authenticate(token):null;if(!p)return c.json({error:'UNAUTHENTICATED'},401);
   try{return c.json({role:'JUDGE',...(await readEvaluationCard(runtime.db,p,c.req.param('taskId'),runtime.authority))})}catch{
@@ -52,7 +53,7 @@ export function evaluationRoutes(options:AuthOptions,runtime:EvaluationRuntime){
  if(action==='skills-register'&&Object.keys(v).length===6&&['teamId','scheduleSlotId'].every(str))return c.json(await registerSkillsAttempt(runtime.db,p,scope,String(v.teamId),String(v.scheduleSlotId),runtime.authority),201);
  if(action==='stage'&&Object.keys(v).length===5&&Number.isSafeInteger(v.expectedRevision))return c.json(await stageResults(runtime.db,p,scope,runtime.authority,v.expectedRevision as number),201);
  if(action==='approve'&&Object.keys(v).length===9&&['snapshotId','digest','privacyRef','reasonCode'].every(str)&&typeof v.privacyReviewed==='boolean')return c.json(await approveResults(runtime.db,p,scope,runtime.authority,{snapshotId:String(v.snapshotId),digest:String(v.digest),privacyReviewed:v.privacyReviewed,privacyRef:String(v.privacyRef),reasonCode:String(v.reasonCode)}),201);
- if(action==='stage-publication'&&Object.keys(v).length===6&&str('approvalId')&&v.syntheticOnly===true)return c.json(await stageSyntheticPublication(runtime.db,p,scope,runtime.authority,String(v.approvalId),true),201);
+ if(action==='stage-publication'&&Object.keys(v).length===6&&str('approvalId')&&v.syntheticOnly===true){const result=await stageSyntheticPublication(runtime.db,p,scope,runtime.authority,String(v.approvalId),true);publicCache.delete(JSON.stringify([scope.seasonId,scope.categoryId]));return c.json(result,201);}
  if(action==='close'&&Object.keys(v).length===6&&['approvalId','reasonCode'].every(str))return c.json(await closeResults(runtime.db,p,scope,runtime.authority,String(v.approvalId),String(v.reasonCode)),201);
  return c.json({error:'INVALID_REQUEST'},400);
  }catch(e){return c.json({error:e instanceof Error&&e.message==='NOT_FOUND'?'NOT_FOUND':'RESULT_REVIEW_REQUIRED'},e instanceof Error&&e.message==='NOT_FOUND'?404:409)}});
@@ -64,8 +65,12 @@ export function evaluationRoutes(options:AuthOptions,runtime:EvaluationRuntime){
  });
  app.get('/public/:view/:season/:category',async c=>{
  const season=c.req.param('season'),category=c.req.param('category'),view=c.req.param('view');if(!/^[A-Za-z0-9_-]{1,80}$/.test(season)||!/^[A-Za-z0-9_-]{1,80}$/.test(category)||!['results','arena'].includes(view))return c.json({error:'NOT_FOUND'},404);
- const local=await (view==='results'?readPublicResult:readArena)(runtime.db,season,category),replica=view==='results'?await readReplica(runtime.db,season,category):null;const value=local&&(!replica||local.revision>=replica.revision)?local:replica;
- return value?c.json(value):c.json({error:'NOT_RELEASED'},404);
+ if(view==='arena'){const entry=await readArena(runtime.db,season,category);return entry?c.json(entry):c.json({error:'NOT_RELEASED'},404);}
+ // Short process-local cache of allowlisted immutable public text only; no private API response is cached.
+ const cacheKey=JSON.stringify([season,category]),now=Date.now();let item=publicCache.get(cacheKey);
+ if(!item||item.until<=now){const body=(async()=>{const local=await readPublicResult(runtime.db,season,category),replica=await readReplica(runtime.db,season,category),value=local&&(!replica||local.revision>=replica.revision)?local:replica;return value?JSON.stringify(value):null})();item={until:now+1000,body};if(publicCache.size>=100)publicCache.delete(publicCache.keys().next().value!);publicCache.set(cacheKey,item);}
+ try{const value=await item.body;return value?c.body(value,200,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'}):c.json({error:'NOT_RELEASED'},404);}catch(e){publicCache.delete(cacheKey);throw e;}
+
  });
  return app;
 }

@@ -36,10 +36,14 @@ export async function stageSyntheticPublication(db:Database,p:Principal,s:PhaseS
  stmt('INSERT INTO result_publication VALUES(?,?,?,?,?,?,?,1)',id,row.id,approvalId,digest,JSON.stringify(projection),p.userId,at),await auditInsert({seasonId:s.seasonId,epochId:s.epochId,actorId:p.userId,action:'SYNTHETIC_RESULT_STAGED',targetKind:'CATEGORY',targetId:s.categoryId,priorRevision:row.revision,newRevision:row.revision,reasonCode:'SYNTHETIC_ONLY',at}),stmt('DELETE FROM write_guard WHERE id=?',g)]);
  return {id,digest,revision:row.revision,updatedAt:at,projection,syntheticOnly:true};
 }
+type ReleasedView={revision:number;updatedAt:string;projection:PublicProjection;syntheticOnly:true};
+const releaseCache=new WeakMap<Database,Map<string,{id:string;digest:string;view:ReleasedView}>>();
 export async function readPublicResult(db:Database,seasonId:string,categoryId:string){
- const r=(await db.query<{revision:number;staged_at:string;projection_json:string;release_digest:string}>(stmt('SELECT n.revision,p.staged_at,p.projection_json,p.release_digest FROM result_publication p JOIN result_snapshot n ON n.id=p.snapshot_id JOIN result_approval a ON a.id=p.approval_id AND a.snapshot_id=n.id JOIN result_closure c ON c.approval_id=a.id WHERE n.season_id=? AND n.category_id=? AND p.synthetic_only=1 ORDER BY n.revision DESC LIMIT 1',seasonId,categoryId)))[0];if(!r)return null;
- const projection=publicProjection(JSON.parse(r.projection_json));if(await sha256(JSON.stringify(projection))!==r.release_digest)throw Error('PUBLICATION_INTEGRITY');
- return {revision:r.revision,updatedAt:r.staged_at,projection,syntheticOnly:true};
+ const r=(await db.query<{id:string;revision:number;staged_at:string;release_digest:string}>(stmt('SELECT p.id,n.revision,p.staged_at,p.release_digest FROM result_publication p JOIN result_snapshot n ON n.id=p.snapshot_id JOIN result_approval a ON a.id=p.approval_id AND a.snapshot_id=n.id JOIN result_closure c ON c.approval_id=a.id WHERE n.season_id=? AND n.category_id=? AND p.synthetic_only=1 ORDER BY n.revision DESC LIMIT 1',seasonId,categoryId)))[0];if(!r)return null;
+ let cache=releaseCache.get(db);if(!cache){cache=new Map();releaseCache.set(db,cache)}const key=JSON.stringify([seasonId,categoryId]),found=cache.get(key);if(found?.id===r.id&&found.digest===r.release_digest)return found.view;
+ const row=(await db.query<{projection_json:string}>(stmt('SELECT projection_json FROM result_publication WHERE id=?',r.id)))[0];if(!row)throw Error('PUBLICATION_INTEGRITY');
+ const projection=publicProjection(JSON.parse(row.projection_json));if(await sha256(JSON.stringify(projection))!==r.release_digest)throw Error('PUBLICATION_INTEGRITY');
+ const view:ReleasedView={revision:r.revision,updatedAt:r.staged_at,projection,syntheticOnly:true};if(cache.size>=100)cache.delete(cache.keys().next().value!);cache.set(key,{id:r.id,digest:r.release_digest,view});return view;
 }
 export async function readArena(db:Database,seasonId:string,categoryId:string){
  const row=(await db.query<{revision:number;ordinal:number;announced_at:string;projection_json:string}>(stmt('SELECT n.revision,r.ordinal,n.announced_at,n.projection_json FROM round_announcement n JOIN round_attempt a ON a.id=n.attempt_id JOIN round r ON r.id=a.round_id JOIN round_approval p ON p.id=n.approval_id AND p.attempt_id=a.id WHERE a.season_id=? AND a.category_id=? ORDER BY n.announced_at DESC,n.revision DESC LIMIT 1',seasonId,categoryId)))[0];if(!row)return null;

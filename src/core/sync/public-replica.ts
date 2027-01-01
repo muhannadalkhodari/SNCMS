@@ -27,7 +27,13 @@ export async function importPublicPacket(db:Database,envelope:SignedPublicPacket
  stmt('INSERT INTO public_replica VALUES(?,?,?,?,?,?,?,?,?)',id,p.seasonKey,p.categoryKey,p.sourceEpochNo,p.revision,p.digest,JSON.stringify(cleaned),p.updatedAt,now.toISOString()),stmt('DELETE FROM write_guard WHERE id=?',g)]);
  return {id,replayed:false};
 }
+type View={revision:number;updatedAt:string;projection:PublicProjection;syntheticOnly:true};
+const replicaCache=new WeakMap<Database,Map<string,{id:string;digest:string;view:View}>>();
 export async function readReplica(db:Database,seasonKey:string,categoryKey:string){
- const r=await latest(db,seasonKey,categoryKey);if(!r)return null;const projection=publicProjection(JSON.parse(r.projection_json));if(await sha256(JSON.stringify(projection))!==r.release_digest)throw Error('PUBLICATION_INTEGRITY');
- return {revision:r.revision,updatedAt:r.updated_at,projection,syntheticOnly:true as const};
+ const r=(await db.query<{id:string;revision:number;updated_at:string;release_digest:string}>(stmt('SELECT id,revision,updated_at,release_digest FROM public_replica WHERE season_key=? AND category_key=? ORDER BY revision DESC LIMIT 1',seasonKey,categoryKey)))[0];if(!r)return null;
+ const key=JSON.stringify([seasonKey,categoryKey]);let cache=replicaCache.get(db);if(!cache){cache=new Map();replicaCache.set(db,cache)}
+ const found=cache.get(key);if(found?.id===r.id&&found.digest===r.release_digest)return found.view;
+ const row=(await db.query<{projection_json:string}>(stmt('SELECT projection_json FROM public_replica WHERE id=?',r.id)))[0];if(!row)throw Error('PUBLICATION_INTEGRITY');
+ const projection=publicProjection(JSON.parse(row.projection_json));if(await sha256(JSON.stringify(projection))!==r.release_digest)throw Error('PUBLICATION_INTEGRITY');
+ const view:View={revision:r.revision,updatedAt:r.updated_at,projection,syntheticOnly:true};if(cache.size>=100)cache.delete(cache.keys().next().value!);cache.set(key,{id:r.id,digest:r.release_digest,view});return view;
 }
