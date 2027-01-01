@@ -1,12 +1,14 @@
 import { Hono } from 'hono';
 import { authRoutes, type AuthOptions } from './auth/http.ts';
 import {registrationRoutes,type RegistrationRuntime} from './registration/http.ts';
+import {roboticsRoutes,type RoboticsRuntime} from './robotics/http.ts';
 export type RuntimeMode = 'local' | 'worker';
 export interface AppConfig {
   readonly mode: RuntimeMode;
   readonly version: string;
   readonly auth?: AuthOptions;
   readonly registration?: RegistrationRuntime;
+  readonly robotics?: RoboticsRuntime;
 }
 /**
  * Minimal portable transport. No credentials, participant data, or administrative
@@ -26,6 +28,7 @@ export function createApp(config: AppConfig) {
   );
   if (config.auth) app.route('/api/v1/auth', authRoutes(config.auth));
   if(config.auth&&config.registration&&config.mode==='local')app.route('/api/v1/registration',registrationRoutes(config.auth,config.registration));
+  if(config.auth&&config.robotics)app.route('/api/v1/robotics',roboticsRoutes(config.auth,config.robotics));
   app.notFound(c => c.json({ error: 'NOT_FOUND' }, 404));
   app.onError((_error, c) => c.json({ error: 'INTERNAL_ERROR' }, 500));
   return app;

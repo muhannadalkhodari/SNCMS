@@ -502,6 +502,25 @@ export const migrations: readonly Migration[] = [{
         BEGIN SELECT RAISE(ABORT,'CAMERA_SCOPE'); END`
   ],
   down:['DROP TABLE round_camera_assignment','DROP TABLE round_judge_assignment']
+},{
+ version:17,name:'immutable-judge-cards',
+ up:[
+ `CREATE TABLE judge_card (
+   id TEXT PRIMARY KEY NOT NULL, assignment_id TEXT NOT NULL UNIQUE REFERENCES round_judge_assignment(id), attempt_id TEXT NOT NULL REFERENCES round_attempt(id),
+   created_at TEXT NOT NULL
+ ) STRICT`,
+ `CREATE TABLE judge_card_rev (
+   id TEXT PRIMARY KEY NOT NULL, card_id TEXT NOT NULL REFERENCES judge_card(id), num INTEGER NOT NULL CHECK(num>0),
+   author_id TEXT NOT NULL REFERENCES user_account(id), epoch_id TEXT NOT NULL REFERENCES authority_epoch(id), client_command_uuid TEXT NOT NULL,
+   state TEXT NOT NULL CHECK(state IN('DRAFT','SUBMITTED')), source TEXT NOT NULL CHECK(source IN('DIGITAL','PAPER','OFFLINE')),
+   shared_json TEXT NOT NULL CHECK(json_valid(shared_json)), shared_hash TEXT NOT NULL, team_json TEXT NOT NULL CHECK(json_valid(team_json)), digest TEXT NOT NULL,
+   created_at TEXT NOT NULL, UNIQUE(card_id,num), UNIQUE(author_id,epoch_id,client_command_uuid)
+ ) STRICT`,
+ `CREATE TRIGGER judge_card_scope BEFORE INSERT ON judge_card WHEN NOT EXISTS(SELECT 1 FROM round_judge_assignment a WHERE a.id=NEW.assignment_id AND a.attempt_id=NEW.attempt_id AND a.state='ACTIVE') BEGIN SELECT RAISE(ABORT,'CARD_SCOPE'); END`,
+ `CREATE TRIGGER judge_revision_immutable BEFORE UPDATE ON judge_card_rev BEGIN SELECT RAISE(ABORT,'CARD_IMMUTABLE'); END`,
+ `CREATE TRIGGER judge_revision_no_delete BEFORE DELETE ON judge_card_rev BEGIN SELECT RAISE(ABORT,'CARD_IMMUTABLE'); END`
+ ],
+ down:['DROP TABLE judge_card_rev','DROP TABLE judge_card']
 }];
 const ledger = `CREATE TABLE IF NOT EXISTS schema_migration (
   version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL

@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {Registration} from './Registration.tsx';
+import {JudgeCard} from './JudgeCard.tsx';
 interface Health {service:string;status:string;mode:string;version:string}
 interface Account {userId:string;login:string;expiresAt:string}
 interface Task {id:string;kind:string;seasonId:string;categoryId:string;revision:number}
@@ -35,6 +36,7 @@ function Login({onLogin}:{onLogin:(account:Account)=>void}){
   </section>
 }
 function OwnTasks({field}:{field:boolean}){
+  const [judgeTask,setJudgeTask]=useState<string|null>(null);
   const [season,setSeason]=useState(''),[tasks,setTasks]=useState<Task[]|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
   async function lookup(e:FormEvent){e.preventDefault();setBusy(true);setError('');setTasks(null);try{
     const data=await request<{tasks:Task[]}>('/auth/tasks?season='+encodeURIComponent(season));setTasks(data.tasks);
@@ -45,7 +47,8 @@ function OwnTasks({field}:{field:boolean}){
     <form className="search" onSubmit={lookup}><div><label htmlFor="season">معرّف الموسم</label><input id="season" dir="ltr" value={season} onChange={e=>setSeason(e.target.value)} pattern="[A-Za-z0-9_-]{1,80}" required maxLength={80}/></div><button type="submit" className="primary" disabled={busy}>{busy?'جارٍ التحميل…':'عرض المهام'}</button></form>
     {error&&<p className="error" role="alert">{error}</p>}
     {tasks?.length===0&&<div className="empty" role="status">لا توجد مهام نشطة مخصصة لك في هذا الموسم.</div>}
-    {tasks&&tasks.length>0&&<ul className="tasks">{tasks.map(task=><li key={task.id}><div><strong>{kinds[task.kind]??'مهمة'}</strong><small>المعرّف: <bdi>{task.id}</bdi></small></div><span className="pill">الإصدار {task.revision}</span></li>)}</ul>}
+    {tasks&&tasks.length>0&&<ul className="tasks">{tasks.map(task=><li key={task.id}><div><strong>{kinds[task.kind]??'مهمة'}</strong><small>المعرّف: <bdi>{task.id}</bdi></small></div><span className="pill">الإصدار {task.revision}</span>{field&&task.kind==='ROBOTICS'&&<button type="button" className="secondary" onClick={()=>setJudgeTask(task.id)}>فتح بطاقة الحكم</button>}</li>)}</ul>}
+  {judgeTask&&<JudgeCard key={judgeTask} taskId={judgeTask} onClose={()=>setJudgeTask(null)}/>}
   </section>
 }
 export function App(){
