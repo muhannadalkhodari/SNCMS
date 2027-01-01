@@ -1,0 +1,79 @@
+import { stmt, type Database } from './port.ts';
+export interface Migration {
+  readonly version: number;
+  readonly name: string;
+  readonly up: readonly string[];
+  readonly down: readonly string[];
+}
+/** Append only. Never edit an applied migration. DDL uses SQLite/D1 portable SQL. */
+export const migrations: readonly Migration[] = [{
+  version: 1, name: 'season-and-authority',
+  up: [
+    `CREATE TABLE season (
+      id TEXT PRIMARY KEY NOT NULL, slug TEXT NOT NULL UNIQUE, title TEXT NOT NULL,
+      status TEXT NOT NULL CHECK(status IN('DRAFT','ACTIVE','ARCHIVED')),
+      timezone TEXT NOT NULL, event_day1 TEXT, event_day2 TEXT, age_ref_date TEXT,
+      created_at TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1 CHECK(revision>0)
+    ) STRICT`,
+    `CREATE TABLE category (
+      id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id),
+      code TEXT NOT NULL CHECK(code IN('SCHOOL','UNI')), label TEXT NOT NULL,
+      min_roster INTEGER NOT NULL CHECK(min_roster>0),
+      max_roster INTEGER NOT NULL CHECK(max_roster>=min_roster),
+      max_round_score INTEGER NOT NULL CHECK(max_round_score>0),
+      age_rule TEXT NOT NULL, grade_rule TEXT NOT NULL,
+      created_at TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1 CHECK(revision>0),
+      UNIQUE(season_id,code), UNIQUE(season_id,id)
+    ) STRICT`,
+    `CREATE TABLE rule_version (
+      id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id),
+      version TEXT NOT NULL, source_digest TEXT NOT NULL, config_json TEXT NOT NULL CHECK(json_valid(config_json)),
+      approval_status TEXT NOT NULL CHECK(approval_status IN('DRAFT','APPROVED','RETIRED')),
+      approved_by TEXT, approved_at TEXT, created_at TEXT NOT NULL,
+      UNIQUE(season_id,version), UNIQUE(season_id,id),
+      CHECK(approval_status<>'APPROVED' OR (approved_at IS NOT NULL AND approved_by IS NOT NULL))
+    ) STRICT`,
+    `CREATE TABLE authority_epoch (
+      id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id),
+      epoch_no INTEGER NOT NULL CHECK(epoch_no>0), authority TEXT NOT NULL CHECK(authority IN('LOCAL','CLOUD')),
+      state TEXT NOT NULL CHECK(state IN('ACTIVE','CLOSED')), started_at TEXT NOT NULL, ended_at TEXT,
+      manifest_digest TEXT, UNIQUE(season_id,epoch_no), UNIQUE(season_id,id),
+      CHECK((state='ACTIVE' AND ended_at IS NULL) OR (state='CLOSED' AND ended_at IS NOT NULL))
+    ) STRICT`,
+    `CREATE UNIQUE INDEX one_active_authority ON authority_epoch(season_id) WHERE state='ACTIVE'`,
+    `CREATE TABLE season_current_rule (
+      season_id TEXT PRIMARY KEY NOT NULL REFERENCES season(id), rule_version_id TEXT NOT NULL,
+      FOREIGN KEY(season_id,rule_version_id) REFERENCES rule_version(season_id,id)
+    ) STRICT`
+  ],
+  down: ['DROP TABLE season_current_rule','DROP TABLE authority_epoch','DROP TABLE rule_version','DROP TABLE category','DROP TABLE season']
+}];
+const ledger = `CREATE TABLE IF NOT EXISTS schema_migration (
+  version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL
+) STRICT`;
+async function checksum(m: Migration) {
+  const data=new TextEncoder().encode(JSON.stringify([m.version,m.name,m.up,m.down]));
+  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', data)), b=>b.toString(16).padStart(2,'0')).join('');
+}
+/** Exclusive maintenance: initialize/migrate before starting service; never from HTTP. */
+export async function migrate(db: Database, now = new Date().toISOString()): Promise<number> {
+  await db.batch([stmt(ledger)]);
+  const rows = await db.query<{version:number;name:string;checksum:string}>(stmt('SELECT version,name,checksum FROM schema_migration ORDER BY version'));
+  for(let i=0;i<rows.length;i++){
+    const m=migrations[i],row=rows[i];
+    if(!m || !row || m.version!==row.version || m.name!==row.name || await checksum(m)!==row.checksum)
+      throw new Error('MIGRATION_HISTORY_MISMATCH');
+  }
+  for(const m of migrations.slice(rows.length)){
+    await db.batch([...m.up.map(sql=>stmt(sql)),stmt('INSERT INTO schema_migration(version,name,checksum,applied_at) VALUES (?,?,?,?)',m.version,m.name,await checksum(m),now)]);
+  }
+  return migrations.at(-1)?.version ?? 0;
+}
+/** Destructive rollback exclusively for an explicitly supplied isolated test DB. */
+export async function rollbackSynthetic(db: Database, version: number, acknowledgment: 'DISPOSABLE_SYNTHETIC_DATABASE') {
+  if(acknowledgment!=='DISPOSABLE_SYNTHETIC_DATABASE') throw new Error('ROLLBACK_REFUSED');
+  const applied=await db.query<{version:number;name:string;checksum:string}>(stmt('SELECT version,name,checksum FROM schema_migration ORDER BY version DESC LIMIT 1'));
+  const head=applied[0],m=migrations.find(x=>x.version===version);
+  if(!m || !head || head.version!==version || head.name!==m.name || head.checksum!==await checksum(m)) throw new Error('ROLLBACK_VERSION_MISMATCH');
+  await db.batch([...m.down.map(sql=>stmt(sql)),stmt('DELETE FROM schema_migration WHERE version=?',version)]);
+}

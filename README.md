@@ -20,3 +20,9 @@ The React/Vite UI proxies the portable Hono API locally; the Worker runtime is t
 ## Copyright
 
 No open-source license is granted by this repository.
+
+## Database foundation
+
+`src/core/db` defines the shared parameterized statement and atomic batch contract, versioned forward migrations with SHA-256 ledger, and a disposable-test-only rollback. The Node adapter enables foreign keys and transactions; the D1 adapter uses prepared statements and D1 atomic batches. The first migration establishes season, category, rule version, current rule and authority epochs. Further entities are added in their respective feature migrations.
+
+Migrations must run under exclusive maintenance before service start; never invoke them from an HTTP request. Do not roll back a real database by dropping tables. Tests use SQLite in memory and isolated local D1, never a cloud database.
