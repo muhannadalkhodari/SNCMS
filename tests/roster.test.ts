@@ -1,0 +1,51 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {SqliteDatabase} from '../src/local/db/sqlite.ts';
+import {migrate} from '../src/core/db/migrations.ts';
+import {stmt,type Database} from '../src/core/db/port.ts';
+import {AuthService,provisionUser} from '../src/core/auth/service.ts';
+import {randomHex} from '../src/core/auth/crypto.ts';
+import {deriveImportKeys,encryptPayload} from '../src/core/registration/crypto.ts';
+import {reviewRoster,lockRoster,requestRosterChange} from '../src/core/registration/roster.ts';
+import type {RosterPayload} from '../src/core/registration/form2.ts';
+import {Miniflare} from 'miniflare';
+import {D1DatabaseAdapter,type D1Binding} from '../src/worker/db/d1.ts';
+async function scenario(db:Database){
+ const now=new Date(),at=now.toISOString(),password=randomHex(16),keys=await deriveImportKeys(crypto.getRandomValues(new Uint8Array(32)));
+ await migrate(db,at);
+ const a=await provisionUser(db,'reviewer.test',password,now),b=await provisionUser(db,'registrar.test',password,now),service=new AuthService(db);
+ const payload:RosterPayload={submitted:'synthetic',initialName:'Test team',finalName:'Final name',categoryLabel:'School',contactPhone:'0900000000',declaredCount:3,members:Array.from({length:3},(_,i)=>({name:'SYNTHETIC MEMBER '+i,birthDateRaw:'2010-01-01',institution:'Synthetic school',gradeRaw:'8'})),supervisor:{name:'SYNTHETIC SUPERVISOR',phone:'0900000001',role:'coach',ageConfirmation:'yes'},email:'test@example.invalid',consentRef:'test-ref'};
+ await db.batch([
+ stmt('INSERT INTO season(id,slug,title,status,timezone,age_ref_date,created_at) VALUES(?,?,?,?,?,?,?)','s','synthetic','Synthetic','DRAFT','UTC','2027-03-21',at),
+ stmt('INSERT INTO category(id,season_id,code,label,min_roster,max_roster,max_round_score,age_rule,grade_rule,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)','c','s','SCHOOL','Synthetic',3,6,200,'t','t',at),
+ stmt('INSERT INTO rule_version(id,season_id,version,source_digest,config_json,approval_status,approved_by,approved_at,created_at) VALUES(?,?,?,?,?,?,?,?,?)','r','s','fixture','synthetic','{}','APPROVED',a,at,at),
+ stmt('INSERT INTO season_current_rule(season_id,rule_version_id) VALUES(?,?)','s','r'),
+ stmt('INSERT INTO authority_epoch(id,season_id,epoch_no,authority,state,started_at) VALUES(?,?,?,?,?,?)','e','s',1,'LOCAL','ACTIVE',at),
+ ...[[a,'SEASON_ADMIN'],[b,'REGISTRATION']].map(([u,r],i)=>stmt('INSERT INTO role_assignment(id,user_id,role_code,season_id,category_id,state,created_at,created_by) VALUES(?,?,?,?,?,?,?,?)','g'+i,u!,r!,'s','c','ACTIVE',at,a)),
+ stmt('INSERT INTO team(id,season_id,category_id,team_code,initial_name,match_key,expected_size,registration_status,created_at) VALUES(?,?,?,?,?,?,?,?,?)','t','s','c','T-test','Test team','test',3,'CANDIDATE',at),
+ stmt('INSERT INTO import_run(id,season_id,source_key,source_kind,schema_digest,status,row_count,created_at) VALUES(?,?,?,?,?,?,?,?)','run','s','src','FORM2','fixture','COMMITTED',1,at),
+ stmt('INSERT INTO registration_response(id,season_id,run_id,source_key,source_kind,identity_key,fingerprint,category_code,team_id,encrypted_payload,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)','response','s','run','src','FORM2','identity','fingerprint','SCHOOL','t',await encryptPayload(keys,'s:src:identity:fingerprint',payload),'CANDIDATE',at),
+ stmt('INSERT INTO roster_submission(id,season_id,team_id,response_id,declared_count,state,created_at) VALUES(?,?,?,?,?,?,?)','roster','s','t','response',3,'SUBMITTED',at)]);
+ const admin=await service.login('reviewer.test',password),registration=await service.login('registrar.test',password);assert.equal(admin.kind,'ok');assert.equal(registration.kind,'ok');if(admin.kind!=='ok'||registration.kind!=='ok')throw Error();
+ const evidence={residency:true,enrolled:true,supervisorAge18:true,supervisorAttendance:true};
+ await assert.rejects(reviewRoster(db,keys,registration.principal,{submissionId:'roster',expectedTeamRevision:1,epochId:'e',evidence}),/NOT_FOUND/);
+ await assert.rejects(reviewRoster(db,keys,admin.principal,{submissionId:'roster',expectedTeamRevision:1,epochId:'wrong',evidence}));
+ assert.equal((await db.query(stmt('SELECT id FROM roster_review'))).length,0);
+ const review=await reviewRoster(db,keys,admin.principal,{submissionId:'roster',expectedTeamRevision:1,epochId:'e',evidence});
+ assert.equal(review.status,'ELIGIBLE');
+ const lock={submissionId:'roster',reviewId:review.reviewId,expectedTeamRevision:2,epochId:'e',verifiedPayment:true,verifiedConsent:true};
+ await assert.rejects(lockRoster(db,keys,admin.principal,{...lock,verifiedConsent:false}),/PREREQUISITES/);
+ const final=await lockRoster(db,keys,admin.principal,lock);assert.equal(final.teamRevision,3);
+ assert.equal((await db.query(stmt('SELECT roster_status,final_name FROM team')))[0]?.roster_status,'LOCKED');
+ assert.equal((await db.query(stmt('SELECT roster_status,final_name FROM team')))[0]?.final_name,'Final name');
+ assert.equal((await db.query(stmt('SELECT id FROM roster_member'))).length,3);
+ assert.doesNotMatch(JSON.stringify(await db.query(stmt('SELECT * FROM roster_member'))),/SYNTHETIC MEMBER/);
+ await assert.rejects(lockRoster(db,keys,admin.principal,lock),/LOCK_REVIEW_REQUIRED/);
+ const change=await requestRosterChange(db,keys,registration.principal,{submissionId:'roster',expectedTeamRevision:3,epochId:'e',kind:'NAME',proposal:{name:'Proposal'},reasonCode:'TEAM_REQUEST'});
+ assert.equal((await db.query(stmt('SELECT status FROM change_request WHERE id=?',change)))[0]?.status,'PENDING');
+ assert.equal((await db.query(stmt('SELECT final_name FROM team')))[0]?.final_name,'Final name');
+ assert.equal((await db.query(stmt('SELECT id FROM audit_event'))).length,3);
+ assert.equal((await db.query(stmt('SELECT id FROM write_guard'))).length,0);
+}
+test('SQLite eligibility review and lock, stale/epoch guard, pending change',async()=>{const db=new SqliteDatabase(':memory:');try{await scenario(db)}finally{db.close()}});
+test('D1 eligibility review and lock, stale/epoch guard, pending change',async()=>{const mf=new Miniflare({host:'127.0.0.1',port:0,cf:false,enableDevRegistry:false,telemetry:{enabled:false},workers:[{config:{name:'roster-test',compatibilityDate:'2026-12-01',manifest:{mainModule:'worker.mjs',modules:{'worker.mjs':{type:'esm',contents:'export default {fetch(){return new Response("ok")}}'}}},env:{DB:{type:'d1',id:'00000000-0000-0000-0000-000000000000'}}}}]});try{await scenario(new D1DatabaseAdapter(await mf.getD1Database('DB') as unknown as D1Binding))}finally{await mf.dispose()}});

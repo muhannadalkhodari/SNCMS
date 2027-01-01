@@ -182,6 +182,43 @@ export const migrations: readonly Migration[] = [{
     `CREATE UNIQUE INDEX one_current_roster_submission ON roster_submission(season_id,team_id) WHERE state IN('SUBMITTED','REVIEW','ACCEPTED')`
   ],
   down:['DROP TABLE roster_submission']
+},{
+  version: 7, name: 'roster-eligibility-and-controlled-changes',
+  up:[
+    `CREATE TABLE roster_review (
+      id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id), team_id TEXT NOT NULL,
+      submission_id TEXT NOT NULL REFERENCES roster_submission(id), revision INTEGER NOT NULL CHECK(revision>0),
+      decision TEXT NOT NULL CHECK(decision IN('REVIEW_REQUIRED','INELIGIBLE','ELIGIBLE','LOCKED')),
+      reason_codes TEXT NOT NULL CHECK(json_valid(reason_codes)), reviewer_id TEXT NOT NULL REFERENCES user_account(id),
+      rule_version_id TEXT NOT NULL, created_at TEXT NOT NULL,
+      FOREIGN KEY(season_id,team_id) REFERENCES team(season_id,id),
+      FOREIGN KEY(season_id,rule_version_id) REFERENCES rule_version(season_id,id),
+      UNIQUE(submission_id,revision)
+    ) STRICT`,
+    `CREATE TABLE roster_member (
+      id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id), team_id TEXT NOT NULL,
+      review_id TEXT NOT NULL REFERENCES roster_review(id), ordinal INTEGER NOT NULL CHECK(ordinal BETWEEN 1 AND 6),
+      encrypted_member TEXT NOT NULL, created_at TEXT NOT NULL,
+      FOREIGN KEY(season_id,team_id) REFERENCES team(season_id,id), UNIQUE(review_id,ordinal)
+    ) STRICT`,
+    `CREATE TABLE supervisor_assignment (
+      id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id), team_id TEXT NOT NULL,
+      review_id TEXT NOT NULL REFERENCES roster_review(id), encrypted_supervisor TEXT NOT NULL, created_at TEXT NOT NULL,
+      FOREIGN KEY(season_id,team_id) REFERENCES team(season_id,id), UNIQUE(review_id)
+    ) STRICT`,
+    `CREATE TABLE change_request (
+      id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL REFERENCES season(id), team_id TEXT NOT NULL,
+      from_revision INTEGER NOT NULL CHECK(from_revision>0), kind TEXT NOT NULL CHECK(kind IN('ROSTER','SUPERVISOR','NAME')),
+      encrypted_proposal TEXT NOT NULL, reason_code TEXT NOT NULL,
+      status TEXT NOT NULL CHECK(status IN('PENDING','APPROVED','REJECTED')),
+      requested_by TEXT NOT NULL REFERENCES user_account(id), created_at TEXT NOT NULL,
+      FOREIGN KEY(season_id,team_id) REFERENCES team(season_id,id)
+    ) STRICT`,
+    `CREATE TABLE write_guard(id TEXT PRIMARY KEY NOT NULL, ok INTEGER NOT NULL CHECK(ok=1)) STRICT`,
+    `CREATE TRIGGER roster_review_immutable BEFORE UPDATE ON roster_review BEGIN SELECT RAISE(ABORT,'ROSTER_REVIEW_IMMUTABLE'); END`,
+    `CREATE TRIGGER roster_review_no_delete BEFORE DELETE ON roster_review BEGIN SELECT RAISE(ABORT,'ROSTER_REVIEW_IMMUTABLE'); END`
+  ],
+  down:['DROP TABLE write_guard','DROP TABLE change_request','DROP TABLE supervisor_assignment','DROP TABLE roster_member','DROP TABLE roster_review']
 }];
 const ledger = `CREATE TABLE IF NOT EXISTS schema_migration (
   version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL
