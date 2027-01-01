@@ -1,3 +1,4 @@
+import {recordConduct,readConduct} from './conduct.ts';
 import {receiveAppeal,decideAppeal,stageRoundAnnouncement} from './appeals.ts';import {stageResearchPartial,stageSocialCount} from './phases.ts';
 import {Hono} from 'hono';import {getCookie} from 'hono/cookie';import type {AuthOptions} from '../auth/http.ts';import type {Database} from '../db/port.ts';import {readEvaluationCard,writeEvaluationCard,readEvaluationReview,approveEvaluation} from './cards.ts';
 export interface EvaluationRuntime {db:Database;authority:'LOCAL'|'CLOUD';syntheticOnly:true}
@@ -23,6 +24,8 @@ export function evaluationRoutes(options:AuthOptions,runtime:EvaluationRuntime){
  const v=b as Record<string,unknown>,action=c.req.param('action'),str=(k:string)=>typeof v[k]==='string'&&String(v[k]).length<=128;
  const shape=(required:string[],optional:string[]=[])=>required.every(str)&&Object.keys(v).every(k=>required.includes(k)||optional.includes(k)&&str(k));
  try{
+  if(action==='conduct-read'&&shape(['teamId'],['taskId']))return c.json(await readConduct(runtime.db,p,String(v.teamId),runtime.authority,v.taskId as string|undefined));
+  if(action==='conduct-record'&&['teamId','kind','reasonCode','evidenceRef','occurredAt'].every(str)&&Object.keys(v).every(k=>['teamId','kind','reasonCode','evidenceRef','occurredAt','decision','priorEventId','taskId','committeeReviewed'].includes(k)&&(k==='committeeReviewed'?typeof v[k]==='boolean':str(k))))return c.json(await recordConduct(runtime.db,p,String(v.teamId),v as Parameters<typeof recordConduct>[3],runtime.authority),201);
   if(action==='receive'&&shape(['kind','sourceId','teamId','representativeId','reasonCode','evidenceRef'],['taskId'])&&['ROUND_SCORE','RESEARCH_REPORT','RESEARCH_PRESENTATION','SOCIAL_OMISSION'].includes(String(v.kind)))return c.json(await receiveAppeal(runtime.db,p,v as Parameters<typeof receiveAppeal>[2],runtime.authority),201);
   if(action==='decide'&&shape(['appealId','decision','reasonCode','decisionRef'],['correctionRef','taskId'])&&['ACCEPTED','REJECTED'].includes(String(v.decision)))return c.json(await decideAppeal(runtime.db,p,String(v.appealId),v as Parameters<typeof decideAppeal>[3],runtime.authority),201);
   if(action==='announce-round'&&shape(['taskId','attemptId']))return c.json(await stageRoundAnnouncement(runtime.db,p,String(v.taskId),String(v.attemptId),runtime.authority),201);

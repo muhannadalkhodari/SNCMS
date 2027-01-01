@@ -651,6 +651,16 @@ export const migrations: readonly Migration[] = [{
  `CREATE TRIGGER eval_correction_no_delete BEFORE DELETE ON evaluation_correction_request BEGIN SELECT RAISE(ABORT,'CORRECTION_IMMUTABLE'); END`
  ],
  down:['DROP TABLE evaluation_correction_request','DROP TABLE internal_notice','DROP TABLE appeal_decision','DROP TABLE appeal','DROP TABLE round_announcement']
+},{
+ version:24,name:'conduct-review-ledger',
+ up:[
+ `CREATE TABLE conduct_event (id TEXT PRIMARY KEY NOT NULL, season_id TEXT NOT NULL, category_id TEXT NOT NULL, team_id TEXT NOT NULL, epoch_id TEXT NOT NULL REFERENCES authority_epoch(id), rule_version_id TEXT NOT NULL REFERENCES rule_version(id), prior_event_id TEXT UNIQUE REFERENCES conduct_event(id), kind TEXT NOT NULL CHECK(kind IN('OBSERVATION','WARNING','COMMITTEE_DECISION','CORRECTION')), decision TEXT CHECK(decision IN('NO_ACTION','WARNING_CONFIRMED','DISQUALIFY','REINSTATE','REVIEW_REQUIRED')), reason_code TEXT NOT NULL, evidence_ref TEXT NOT NULL, actor_id TEXT NOT NULL REFERENCES user_account(id), occurred_at TEXT NOT NULL, created_at TEXT NOT NULL, FOREIGN KEY(season_id,category_id) REFERENCES category(season_id,id), FOREIGN KEY(season_id,team_id) REFERENCES team(season_id,id), CHECK((kind IN('COMMITTEE_DECISION','CORRECTION'))=(decision IS NOT NULL)), CHECK(kind<>'CORRECTION' OR prior_event_id IS NOT NULL)) STRICT`,
+ `CREATE INDEX conduct_team_timeline ON conduct_event(team_id,created_at,id)`,
+ `CREATE TRIGGER conduct_ref_scope BEFORE INSERT ON conduct_event WHEN NEW.prior_event_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM conduct_event e WHERE e.id=NEW.prior_event_id AND e.team_id=NEW.team_id AND e.season_id=NEW.season_id AND e.category_id=NEW.category_id AND e.rule_version_id=NEW.rule_version_id) BEGIN SELECT RAISE(ABORT,'CONDUCT_SCOPE'); END`,
+ `CREATE TRIGGER conduct_immutable BEFORE UPDATE ON conduct_event BEGIN SELECT RAISE(ABORT,'CONDUCT_IMMUTABLE'); END`,
+ `CREATE TRIGGER conduct_no_delete BEFORE DELETE ON conduct_event BEGIN SELECT RAISE(ABORT,'CONDUCT_IMMUTABLE'); END`
+ ],
+ down:['DROP TABLE conduct_event']
 }];
 const ledger = `CREATE TABLE IF NOT EXISTS schema_migration (
   version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL

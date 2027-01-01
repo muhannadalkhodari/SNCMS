@@ -1,3 +1,4 @@
+import {recordConduct,conductEligibility,readConduct} from '../src/core/evaluation/conduct.ts';
 import {receiveAppeal,decideAppeal,roundAppealWindow} from '../src/core/evaluation/appeals.ts';import {stageResearchPartial,researchPartialProjection,phaseAppealOpen} from '../src/core/evaluation/phases.ts';
 import {test} from 'node:test';import assert from 'node:assert/strict';import {SqliteDatabase} from '../src/local/db/sqlite.ts';import {migrate} from '../src/core/db/migrations.ts';import {stmt,type Database} from '../src/core/db/port.ts';import {randomHex} from '../src/core/auth/crypto.ts';import {provisionUser,AuthService} from '../src/core/auth/service.ts';import {researchScore,researchTotal,aggregateExact} from '../src/core/evaluation/research.ts';import {exact,frac,display,compare,decimal,fromExact} from '../src/core/evaluation/exact.ts';import {writeEvaluationCard,readEvaluationCard,readEvaluationReview,approveEvaluation} from '../src/core/evaluation/cards.ts';import {Miniflare} from 'miniflare';import {D1DatabaseAdapter,type D1Binding} from '../src/worker/db/d1.ts';
 test('35/15/50 exact, 78 total, fraction policy and no assumed average',()=>{
@@ -52,6 +53,17 @@ async function scenario(db:Database){
  assert.equal(revised.score.numerator,'13');assert.equal((await researchPartialProjection(db,scope)).projection[0]?.presentation,'13.00');
  assert.equal((await db.query(stmt('SELECT id FROM evaluation_approval WHERE component=?','PRESENTATION'))).length,2);
  assert.equal((await db.query(stmt('SELECT id FROM internal_notice'))).length,1);
+ const observation={kind:'WARNING' as const,reasonCode:'SUPERVISOR_WARNING',evidenceRef:'incident_test',occurredAt:now.toISOString()};
+ const warning=await recordConduct(db,d.principal,'team',observation,'LOCAL',now);
+ assert.equal(await conductEligibility(db,'team','r'),'REVIEW_REQUIRED');
+ await assert.rejects(recordConduct(db,d.principal,'team',{...observation,decision:'DISQUALIFY'},'LOCAL',now),/NO_AUTOMATIC/);
+ const committeeInput={...observation,kind:'COMMITTEE_DECISION' as const,decision:'DISQUALIFY' as const,priorEventId:warning.id,committeeReviewed:true};
+ await assert.rejects(recordConduct(db,d.principal,'team',committeeInput,'LOCAL',now),/NOT_FOUND/);
+ const exclusion=await recordConduct(db,chief.principal,'team',committeeInput,'LOCAL',now);assert.equal(await conductEligibility(db,'team','r'),'DISQUALIFIED');
+ await assert.rejects(readConduct(db,a.principal,'team','LOCAL'),/NOT_FOUND/);
+ assert.equal((await readConduct(db,d.principal,'team','LOCAL')).length,2);
+ assert.equal((await db.query(stmt('SELECT registration_status FROM team WHERE id=?','team')))[0]?.registration_status,'ACCEPTED');
+ await assert.rejects(db.batch([stmt('UPDATE conduct_event SET decision=? WHERE id=?','REINSTATE',exclusion.id)]));
  const window=roundAppealWindow(now.toISOString());assert.equal(phaseAppealOpen(window,new Date(now.getTime()+600000).toISOString()),true);assert.equal(phaseAppealOpen(window,new Date(now.getTime()+600001).toISOString()),false);
  await db.batch([...[[j,'sj','SOCIAL_JUDGE'],[c,'sc','COMPETITION_CHIEF']].flatMap(([user,task,role],i)=>[stmt('INSERT INTO scoped_task(id,season_id,category_id,kind,state,assigned_user_id,created_at) VALUES(?,?,?,?,?,?,?)',task!,'s','c','SOCIAL','ACTIVE',user!,at),stmt('INSERT INTO role_assignment(id,user_id,role_code,season_id,category_id,task_id,state,created_at,created_by) VALUES(?,?,?,?,?,?,?,?,?)','sg'+i,user!,role!,'s','c',task!,'ACTIVE',at,c),stmt('INSERT INTO '+(role==='COMPETITION_CHIEF'?'evaluation_chief_scope':'evaluation_assignment')+'(task_id,season_id,category_id,team_id,department,component,rule_version_id) VALUES(?,?,?,?,?,?,?)',task!,'s','c','team','SOCIAL','C2','r')])]);
  const criteria={task:'6',work:'4',clarity:'5',accuracy:'3',mention:true,bothTags:true,description:true};
