@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import {Registration} from './Registration.tsx';
 interface Health {service:string;status:string;mode:string;version:string}
 interface Account {userId:string;login:string;expiresAt:string}
 interface Task {id:string;kind:string;seasonId:string;categoryId:string;revision:number}
@@ -68,7 +69,7 @@ export function App(){
         <div className="page-head"><div><p className="eyebrow">SNCMS / {field?'الميدان':'الإدارة'}</p><h1>{field?'واجهة العمل الميداني':'لوحة إدارة التحدي'}</h1><p className="lead">{field?'وصول مبسط للمهام من هاتف الحكم والمنظم.':'إدارة الموسم والفرق والعمليات من مساحة عمل موحدة.'}</p></div>{account&&<button type="button" className="secondary" onClick={logout}>تسجيل الخروج</button>}</div>
         {authError&&<p className="error" role="alert">{authError}</p>}
         <div className="notice" role="note"><strong>بيئة تطوير</strong><span>لا بيانات فعلية أو نتائج رسمية؛ الصلاحيات والواجهات التشغيلية تضاف تدريجياً.</span></div>
-        {checking?<section className="panel" role="status">جارٍ التحقق من الجلسة…</section>:account?<><section className="account panel"><div><p className="eyebrow">الجلسة الحالية</p><h2>مرحباً، <bdi>{account.login}</bdi></h2><p className="muted">لا تمنح الجلسة وحدها صلاحية اعتماد أو نشر.</p></div><span className="pill">جلسة نشطة</span></section><OwnTasks field={field}/></>:<Login onLogin={setAccount}/>}
+        {checking?<section className="panel" role="status">جارٍ التحقق من الجلسة…</section>:account?<><section className="account panel"><div><p className="eyebrow">الجلسة الحالية</p><h2>مرحباً، <bdi>{account.login}</bdi></h2><p className="muted">لا تمنح الجلسة وحدها صلاحية اعتماد أو نشر.</p></div><span className="pill">جلسة نشطة</span></section><OwnTasks field={field}/>{!field&&<Registration/>}</>:<Login onLogin={setAccount}/>}
         {!field&&<section className="overview" aria-label="أقسام قيد البناء"><article className="panel mini"><span className="category stripe">إدارة</span><h3>المواسم والفرق</h3><p>قيد البناء · Sprint 2</p></article><article className="panel mini research"><span className="category stripe">تحكيم</span><h3>المسابقات</h3><p>قيد البناء · بلا نتائج</p></article><article className="panel mini social"><span className="category stripe">تشغيل</span><h3>التقارير والنشر</h3><p>قيد البناء · غير متاح</p></article></section>}
       </main>
     </div>

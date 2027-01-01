@@ -3,16 +3,22 @@ import { createApp } from '../core/app.ts';
 import { SqliteDatabase } from './db/sqlite.ts';
 import { migrate } from '../core/db/migrations.ts';
 import { AuthService } from '../core/auth/service.ts';
+import {createDemoRuntime} from './demo.ts';
 const port=Number(process.env.PORT??'8787');
 if(!Number.isInteger(port)||port<1||port>65535)throw new Error('Invalid port');
 const path=process.env.SNCMS_DB_PATH,origin=process.env.SNCMS_AUTH_ORIGIN;
-if(Boolean(path)!==Boolean(origin))throw new Error('DB path and auth origin must both be configured');
-let auth;
-if(path&&origin){
+const demo=process.env.SNCMS_SYNTHETIC_DEMO==='1';
+let auth,registration;
+if(demo){
+  if(path||!origin||!process.env.SNCMS_DEMO_PASSWORD)throw new Error('Synthetic demo requires no persistent DB, origin and protected demo password');
+  const runtime=await createDemoRuntime(process.env.SNCMS_DEMO_PASSWORD);
+  auth={service:runtime.authService,origin,secureCookies:origin.startsWith('https:')};registration=runtime.registration;
+}else if(Boolean(path)!==Boolean(origin))throw new Error('DB path and auth origin must both be configured');
+else if(path&&origin){
   const db=new SqliteDatabase(path);
   await migrate(db); // exclusive startup; not an HTTP endpoint
   auth={service:new AuthService(db),origin,secureCookies:origin.startsWith('https:')};
 }
 // Loopback-only development server. LAN service/TLS needs later acceptance checks.
-const app=createApp({mode:'local',version:'0.1.0',...(auth?{auth}:{})});
+const app=createApp({mode:'local',version:'0.1.0',...(auth?{auth}:{}),...(registration?{registration}:{})});
 serve({fetch:app.fetch,hostname:'127.0.0.1',port},info=>console.log('SNCMS local test server on 127.0.0.1:'+info.port));

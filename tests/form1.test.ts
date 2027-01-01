@@ -37,6 +37,12 @@ async function scenario(db:Database){
   await assert.rejects(previewForm1(db,{headers:['wrong',...headers.slice(1)],rows:[]},config,keys),/HEADER_MISMATCH/);
   const result=JSON.stringify(await db.query(stmt('SELECT * FROM registration_response')));
   assert.doesNotMatch(result,/SYNTHETIC CONTACT|0900000000|synthetic@example.invalid|PII-TEST/);
+  const large=Array.from({length:40},(_,i)=>({values:row.map((v,j)=>j===1?'Synthetic team '+i:v),responseId:'large-'+i}));
+  const run=await stageForm1(db,{headers,rows:large},config,keys,now);assert.equal(run.candidates,40);
+  const checkpoint=(await db.query(stmt('SELECT state,total_batches,committed_batches FROM import_checkpoint WHERE run_id=?',run.runId)))[0]!;
+  assert.equal(checkpoint.state,'COMPLETE');assert.ok(Number(checkpoint.total_batches)>1);assert.equal(checkpoint.total_batches,checkpoint.committed_batches);
+  assert.equal((await stageForm1(db,{headers,rows:large},config,keys,now)).repeated,40);
+  assert.equal((await db.query(stmt('SELECT id FROM team'))).length,41);
 }
 test('SQLite Form1 preview, idempotence, ambiguity, encrypted contacts',async()=>{const db=new SqliteDatabase(':memory:');try{await scenario(db)}finally{db.close()}});
 test('D1 Form1 preview, idempotence, ambiguity, encrypted contacts',async()=>{const mf=new Miniflare({host:'127.0.0.1',port:0,cf:false,enableDevRegistry:false,telemetry:{enabled:false},workers:[{config:{name:'form1-test',compatibilityDate:'2026-12-01',manifest:{mainModule:'worker.mjs',modules:{'worker.mjs':{type:'esm',contents:'export default {fetch(){return new Response("ok")}}'}}},env:{DB:{type:'d1',id:'00000000-0000-0000-0000-000000000000'}}}}]});try{await scenario(new D1DatabaseAdapter(await mf.getD1Database('DB') as unknown as D1Binding))}finally{await mf.dispose()}});

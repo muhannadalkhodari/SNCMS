@@ -1,5 +1,6 @@
 import {sha256} from '../auth/crypto.ts';
 import {stmt,type Database,type Statement} from '../db/port.ts';
+import {commitImportPlan,type ImportActor} from './checkpoint.ts';
 import {decryptPayload,encryptPayload,keyedDigest,type ImportKeys} from './crypto.ts';
 import type {Snapshot,ImportSummary,Form1Config} from './form1.ts';
 export const FORM2_ACTIVE_HEADER_DIGEST='8598e8c597fa298c7c73b920442dcaa73074c55338276a0c6344cb3099ef4351';
@@ -99,11 +100,12 @@ export async function previewForm2(db:Database,snapshot:Snapshot,config:Form2Con
   const {sourceKey,parsed}=await parse(db,snapshot,config,keys);return (await evaluate(db,config,sourceKey,parsed)).summary;
 }
 /** Trusted copied snapshot staging only. No roster lock or name overwrite; no external writes. */
-export async function stageForm2(db:Database,snapshot:Snapshot,config:Form2Config,keys:ImportKeys,now=new Date().toISOString()){
+export async function stageForm2(db:Database,snapshot:Snapshot,config:Form2Config,keys:ImportKeys,now=new Date().toISOString(),actor?:ImportActor){
   const {sourceKey,parsed}=await parse(db,snapshot,config,keys);const {summary,result}=await evaluate(db,config,sourceKey,parsed);
-  const runId=crypto.randomUUID(),commands:Statement[]=[stmt('INSERT INTO import_run(id,season_id,source_key,source_kind,schema_digest,status,row_count,created_at) VALUES(?,?,?,?,?,?,?,?)',runId,config.seasonId,sourceKey,'FORM2',config.headerDigest,summary.review?'REVIEW':'COMMITTED',summary.read,now)];
+  const runId=crypto.randomUUID(),groups:Statement[][]=[];
   for(const {r,kind,reasons} of result){
     if(kind==='repeated')continue;
+    const commands:Statement[]=[];
     const id=crypto.randomUUID();
     if(kind==='candidate'&&r.teamId&&r.count&&r.category){
       commands.push(stmt('INSERT INTO registration_response(id,season_id,run_id,source_key,source_kind,identity_key,fingerprint,category_code,team_id,encrypted_payload,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',id,config.seasonId,runId,sourceKey,'FORM2',r.identity,r.fingerprint,r.category.code,r.teamId,r.encrypted,'CANDIDATE',now));
@@ -112,8 +114,8 @@ export async function stageForm2(db:Database,snapshot:Snapshot,config:Form2Confi
       for(const reason of reasons)commands.push(stmt('INSERT INTO import_conflict(id,run_id,identity_key,reason_code,proposal_fingerprint,encrypted_proposal,state,created_at) VALUES(?,?,?,?,?,?,?,?)',crypto.randomUUID(),runId,r.identity,reason,r.fingerprint,r.encrypted,'REVIEW',now));
       commands.push(stmt('INSERT INTO registration_response(id,season_id,run_id,source_key,source_kind,identity_key,fingerprint,category_code,team_id,encrypted_payload,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(season_id,source_key,source_kind,identity_key) DO NOTHING',id,config.seasonId,runId,sourceKey,'FORM2',r.identity,r.fingerprint,r.category?.code??null,null,r.encrypted,'REVIEW',now));
     }
+    groups.push(commands);
   }
-  if(commands.length>40)throw Error('IMPORT_BATCH_REQUIRES_CHECKPOINTED_PARTITION');
-  await db.batch(commands);
+  await commitImportPlan(db,{runId,seasonId:config.seasonId,sourceKey,sourceKind:'FORM2',schemaDigest:config.headerDigest,rowCount:summary.read,review:summary.review>0,createdAt:now,groups,...(actor?{actor}:{})});
   return {runId,...summary};
 }

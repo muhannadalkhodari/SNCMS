@@ -9,7 +9,7 @@
     "dev:api": "node src/local/server.ts",
     "dev:web": "vite",
     "dev:worker": "wrangler dev --local",
-    "test:ui": "npm run build && node --test tests/responsive.ui.ts"
+    "test:ui": "npm run build && node --test --test-concurrency=1 tests/*.ui.ts"
   },
   "license": "UNLICENSED",
   "type": "module",

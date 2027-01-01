@@ -1,5 +1,6 @@
 import { sha256 } from '../auth/crypto.ts';
 import { stmt, type Database, type Statement } from '../db/port.ts';
+import {commitImportPlan,type ImportActor} from './checkpoint.ts';
 import { encryptPayload, keyedDigest, type ImportKeys } from './crypto.ts';
 /** Digest verified from the active A–K header row; columns L+ are not mapped. No sheet ID or URL is stored in source. */
 export const FORM1_ACTIVE_HEADER_DIGEST='e02ae44b09bc8f2acaa6c246b6bd941c4544c60fcbe57b8851c54979494669be';
@@ -69,13 +70,14 @@ export async function previewForm1(db:Database,snapshot:Snapshot,config:Form1Con
 }
 /** Exclusive trusted staging import from a copied snapshot; no Google API writes or approval.
  * Real imports remain disabled until authorized role/epoch and security acceptance are wired. */
-export async function stageForm1(db:Database,snapshot:Snapshot,config:Form1Config,keys:ImportKeys,now=new Date().toISOString()){
+export async function stageForm1(db:Database,snapshot:Snapshot,config:Form1Config,keys:ImportKeys,now=new Date().toISOString(),actor?:ImportActor){
   const {sourceKey,parsed}=await parse(db,snapshot,config,keys);
   const {summary,out}=await evaluate(db,config,sourceKey,parsed);
-  const runId=crypto.randomUUID(),commands:Statement[]=[stmt('INSERT INTO import_run(id,season_id,source_key,source_kind,schema_digest,status,row_count,created_at) VALUES(?,?,?,?,?,?,?,?)',runId,config.seasonId,sourceKey,'FORM1',config.headerDigest,summary.review?'REVIEW':'COMMITTED',summary.read,now)];
+  const runId=crypto.randomUUID(),groups:Statement[][]=[];
   const staged=new Set<string>();
   for(const {r,kind,reasons} of out){
     if(kind==='repeated')continue;
+    const commands:Statement[]=[];
     const responseId=crypto.randomUUID();
     if(kind==='candidate'&&r.category&&r.size){
       const teamId=crypto.randomUUID();
@@ -89,10 +91,8 @@ export async function stageForm1(db:Database,snapshot:Snapshot,config:Form1Confi
         commands.push(stmt('INSERT INTO registration_response(id,season_id,run_id,source_key,source_kind,identity_key,fingerprint,category_code,team_id,encrypted_payload,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(season_id,source_key,source_kind,identity_key) DO NOTHING',responseId,config.seasonId,runId,sourceKey,'FORM1',r.identity,r.fingerprint,r.category?.code??null,null,r.encrypted,'REVIEW',now));
       }
     }
-    staged.add(r.identity);
+    staged.add(r.identity);groups.push(commands);
   }
-  // Until checkpointed chunking is implemented in the import workflow, fail closed rather than exceed D1 statement limits or partially import.
-  if(commands.length>40)throw Error('IMPORT_BATCH_REQUIRES_CHECKPOINTED_PARTITION');
-  await db.batch(commands);
+  await commitImportPlan(db,{runId,seasonId:config.seasonId,sourceKey,sourceKind:'FORM1',schemaDigest:config.headerDigest,rowCount:summary.read,review:summary.review>0,createdAt:now,groups,...(actor?{actor}:{})});
   return {runId,...summary};
 }

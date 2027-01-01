@@ -278,6 +278,18 @@ export const migrations: readonly Migration[] = [{
     `CREATE TRIGGER profile_approved_no_delete BEFORE DELETE ON team_profile WHEN OLD.review_state='APPROVED' BEGIN SELECT RAISE(ABORT,'PROFILE_IMMUTABLE'); END`
   ],
   down:['DROP TABLE team_profile','DROP TABLE consent_record','DROP TABLE file_ref']
+},{
+  version: 10, name: 'import-checkpoints',
+  up:[
+    `CREATE TABLE import_checkpoint (
+      run_id TEXT PRIMARY KEY NOT NULL REFERENCES import_run(id), season_id TEXT NOT NULL REFERENCES season(id), source_key TEXT NOT NULL,
+      source_kind TEXT NOT NULL CHECK(source_kind IN('FORM1','FORM2')), state TEXT NOT NULL CHECK(state IN('RUNNING','COMPLETE','FAILED')),
+      total_batches INTEGER NOT NULL CHECK(total_batches>=0), committed_batches INTEGER NOT NULL DEFAULT 0 CHECK(committed_batches>=0 AND committed_batches<=total_batches),
+      actor_id TEXT REFERENCES user_account(id), epoch_id TEXT, FOREIGN KEY(season_id,epoch_id) REFERENCES authority_epoch(season_id,id)
+    ) STRICT`,
+    `CREATE UNIQUE INDEX one_running_import ON import_checkpoint(season_id,source_key,source_kind) WHERE state='RUNNING'`
+  ],
+  down:['DROP TABLE import_checkpoint']
 }];
 const ledger = `CREATE TABLE IF NOT EXISTS schema_migration (
   version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL
