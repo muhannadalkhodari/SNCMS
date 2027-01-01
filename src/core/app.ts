@@ -1,3 +1,4 @@
+import {bodyLimit} from 'hono/body-limit';
 import { Hono } from 'hono';
 import { authRoutes, type AuthOptions } from './auth/http.ts';
 import {registrationRoutes,type RegistrationRuntime} from './registration/http.ts';
@@ -12,11 +13,7 @@ export interface AppConfig {
   readonly robotics?: RoboticsRuntime;
   readonly evaluation?: EvaluationRuntime;
 }
-/**
- * Minimal portable transport. No credentials, participant data, or administrative
- * operations are exposed. Stateful endpoints are deliberately deferred to T008+
- * and must enforce auth/RBAC, scope, revisions, and authority epoch.
- */
+/** Portable transport with authenticated scoped synthetic routes; deployment activation is separate. */
 export function createApp(config: AppConfig) {
   const app = new Hono();
   app.use('/api/*', async (c, next) => {
@@ -24,6 +21,12 @@ export function createApp(config: AppConfig) {
     c.header('Cache-Control', 'no-store');
     c.header('X-Content-Type-Options', 'nosniff');
     c.header('Referrer-Policy', 'no-referrer');
+    c.header('X-Frame-Options','DENY');
+    c.header('Permissions-Policy','camera=(self), microphone=(), geolocation=()');
+  });
+  app.use('/api/*',async(c,next)=>{
+    const path=c.req.path,max=path.startsWith('/api/v1/paper/')&&path.endsWith('/scan')?24_000_000:path.startsWith('/api/v1/registration/')?4_000_000:512_000;
+    return bodyLimit({maxSize:max,onError:c=>c.json({error:'REQUEST_TOO_LARGE'},413)})(c,next);
   });
   app.get('/api/v1/health', c =>
     c.json({ service: 'SNCMS', status: 'ok', mode: config.mode, version: config.version })

@@ -7,6 +7,8 @@ async function guard(db:Database,p:Principal,s:Scope,authority:'LOCAL'|'CLOUD',n
  if(!await permits(db,p,'certificate.manage',{seasonId:s.seasonId,categoryId:s.categoryId},now)||!(await db.query(stmt("SELECT id FROM authority_epoch WHERE id=? AND season_id=? AND authority=? AND state='ACTIVE'",s.epochId,s.seasonId,authority))).length)throw Error('NOT_FOUND');
  const id=crypto.randomUUID(),at=now.toISOString();return {begin:stmt(`INSERT INTO write_guard(id,ok) SELECT ?,CASE WHEN EXISTS(SELECT 1 FROM authority_epoch e JOIN role_assignment r ON r.season_id=e.season_id JOIN session ss ON ss.id=? AND ss.user_id=r.user_id JOIN user_account u ON u.id=r.user_id JOIN category c ON c.season_id=e.season_id WHERE e.id=? AND e.season_id=? AND c.id=? AND e.state='ACTIVE' AND e.authority=? AND r.user_id=? AND r.role_code='SEASON_ADMIN' AND r.task_id IS NULL AND (r.category_id IS NULL OR r.category_id=c.id) AND r.state='ACTIVE' AND (r.valid_until IS NULL OR r.valid_until>?) AND ss.revoked_at IS NULL AND ss.expires_at>? AND u.state='ACTIVE') THEN 1 ELSE 0 END`,id,p.sessionId,s.epochId,s.seasonId,s.categoryId,authority,p.userId,at,at),end:stmt('DELETE FROM write_guard WHERE id=?',id)};
 }
+const countAudit=async(db:Database,s:Scope)=>(await db.query<{n:number}>(stmt('SELECT COUNT(*) n FROM audit_event WHERE season_id=?',s.seasonId)))[0]!.n;
+const auditFence=(seasonId:string,count:number,id:string)=>stmt('INSERT INTO write_guard(id,ok) SELECT ?,CASE WHEN (SELECT COUNT(*) FROM audit_event WHERE season_id=?)=? THEN 1 ELSE 0 END',id,seasonId,count);
 async function collect(db:Database,s:Scope,approvalId:string,kind:Kind,keys:Keys){
  const snapshot=(await db.query<{projection_json:string;code:string}>(stmt('SELECT n.projection_json,c.code FROM result_approval a JOIN result_snapshot n ON n.id=a.snapshot_id JOIN result_closure cl ON cl.approval_id=a.id JOIN category c ON c.id=n.category_id AND c.season_id=n.season_id WHERE a.id=? AND n.season_id=? AND n.category_id=? AND n.revision=(SELECT MAX(x.revision) FROM result_snapshot x WHERE x.season_id=n.season_id AND x.category_id=n.category_id)',approvalId,s.seasonId,s.categoryId)))[0];if(!snapshot)throw Error('CERTIFICATE_RESULT_REQUIRED');
  const projection=publicProjection(JSON.parse(snapshot.projection_json)),category=snapshot.code==='SCHOOL'?'المدرسية':'الجامعية',entries:Entry[]=[],review:string[]=[];
@@ -30,17 +32,17 @@ async function collect(db:Database,s:Scope,approvalId:string,kind:Kind,keys:Keys
  const digest=await keyedDigest(keys.roster,'certificate-batch',[s.seasonId,s.categoryId,approvalId,kind,entries,review]);return {entries,review,digest};
 }
 export async function stageCertificates(db:Database,p:Principal,s:Scope,approvalId:string,kind:Kind,keys:Keys,authority:'LOCAL'|'CLOUD',now=new Date()){
- const g=await guard(db,p,s,authority,now),result=await collect(db,s,approvalId,kind,keys);if(result.review.length)throw Error('CERTIFICATE_REVIEW_REQUIRED');
- const id=crypto.randomUUID(),at=now.toISOString(),ops:Statement[]=[g.begin,stmt('INSERT INTO certificate_batch VALUES(?,?,?,?,?,?,?,?,?,?)',id,s.seasonId,s.categoryId,s.epochId,approvalId,kind,'SNC-CERT-1',result.digest,p.userId,at)];
+ const g=await guard(db,p,s,authority,now),audit=await countAudit(db,s),result=await collect(db,s,approvalId,kind,keys);if(result.review.length)throw Error('CERTIFICATE_REVIEW_REQUIRED');
+ const id=crypto.randomUUID(),at=now.toISOString(),fence=crypto.randomUUID(),ops:Statement[]=[g.begin,auditFence(s.seasonId,audit,fence),stmt('INSERT INTO certificate_batch VALUES(?,?,?,?,?,?,?,?,?,?)',id,s.seasonId,s.categoryId,s.epochId,approvalId,kind,'SNC-CERT-1',result.digest,p.userId,at)];
  for(const e of result.entries){const entryId=crypto.randomUUID();ops.push(stmt('INSERT INTO certificate_entry VALUES(?,?,?,?)',entryId,id,e.recipientKey,await encryptPayload(keys.roster,'certificate:'+id+':'+entryId,e)))}
- ops.push(await auditInsert({seasonId:s.seasonId,epochId:s.epochId,actorId:p.userId,action:'CERTIFICATE_BATCH',targetKind:'CATEGORY',targetId:s.categoryId,priorRevision:null,newRevision:1,reasonCode:'PRIVATE_CERTIFICATES',at}),g.end);await db.batch(ops);return {id,count:result.entries.length,digest:result.digest};
+ ops.push(await auditInsert({seasonId:s.seasonId,epochId:s.epochId,actorId:p.userId,action:'CERTIFICATE_BATCH',targetKind:'CATEGORY',targetId:s.categoryId,priorRevision:null,newRevision:1,reasonCode:'PRIVATE_CERTIFICATES',at}),stmt('DELETE FROM write_guard WHERE id=?',fence),g.end);await db.batch(ops);return {id,count:result.entries.length,digest:result.digest};
 }
 type Batch={id:string;season_id:string;category_id:string;epoch_id:string;approval_id:string;kind:Kind;input_digest:string;created_by:string};
 async function getBatch(db:Database,id:string){return (await db.query<Batch>(stmt('SELECT * FROM certificate_batch WHERE id=?',id)))[0]??null}
 export async function approveCertificates(db:Database,p:Principal,id:string,privacyRef:string,explicitPrivateDistribution:boolean,keys:Keys,authority:'LOCAL'|'CLOUD',now=new Date()){
  const b=await getBatch(db,id);if(!b||b.created_by===p.userId||explicitPrivateDistribution!==true||!/^[A-Za-z0-9_-]{3,100}$/.test(privacyRef))throw Error('CERTIFICATE_APPROVAL_REQUIRED');
- const s={seasonId:b.season_id,categoryId:b.category_id,epochId:b.epoch_id},g=await guard(db,p,s,authority,now),current=await collect(db,s,b.approval_id,b.kind,keys);if(current.review.length||current.digest!==b.input_digest)throw Error('CERTIFICATE_STALE');
- const at=now.toISOString(),aid=crypto.randomUUID();await db.batch([g.begin,stmt('INSERT INTO certificate_approval VALUES(?,?,?,?,?)',aid,id,privacyRef,p.userId,at),await auditInsert({seasonId:s.seasonId,epochId:s.epochId,actorId:p.userId,action:'CERTIFICATE_APPROVED',targetKind:'CATEGORY',targetId:s.categoryId,priorRevision:1,newRevision:1,reasonCode:'PRIVATE_DISTRIBUTION',at}),g.end]);return {id:aid};
+ const s={seasonId:b.season_id,categoryId:b.category_id,epochId:b.epoch_id},g=await guard(db,p,s,authority,now),audit=await countAudit(db,s),current=await collect(db,s,b.approval_id,b.kind,keys);if(current.review.length||current.digest!==b.input_digest)throw Error('CERTIFICATE_STALE');
+ const at=now.toISOString(),aid=crypto.randomUUID(),fence=crypto.randomUUID();await db.batch([g.begin,auditFence(s.seasonId,audit,fence),stmt('INSERT INTO certificate_approval VALUES(?,?,?,?,?)',aid,id,privacyRef,p.userId,at),await auditInsert({seasonId:s.seasonId,epochId:s.epochId,actorId:p.userId,action:'CERTIFICATE_APPROVED',targetKind:'CATEGORY',targetId:s.categoryId,priorRevision:1,newRevision:1,reasonCode:'PRIVATE_DISTRIBUTION',at}),stmt('DELETE FROM write_guard WHERE id=?',fence),g.end]);return {id:aid};
 }
 const esc=(s:string)=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 export function certificateHtml(entries:readonly (Entry&{serial:string})[]){
@@ -49,10 +51,10 @@ export function certificateHtml(entries:readonly (Entry&{serial:string})[]){
 export async function exportCertificates(db:Database,p:Principal,batchId:string,keys:Keys,authority:'LOCAL'|'CLOUD',now=new Date()){
  const b=await getBatch(db,batchId);if(!b||!(await db.query(stmt('SELECT id FROM certificate_approval WHERE batch_id=?',batchId))).length)throw Error('CERTIFICATE_APPROVAL_REQUIRED');
  const s={seasonId:b.season_id,categoryId:b.category_id,epochId:b.epoch_id};await guard(db,p,s,authority,now);
- const current=await collect(db,s,b.approval_id,b.kind,keys);if(current.review.length||current.digest!==b.input_digest)throw Error('CERTIFICATE_STALE');
+ const audit=await countAudit(db,s),current=await collect(db,s,b.approval_id,b.kind,keys);if(current.review.length||current.digest!==b.input_digest)throw Error('CERTIFICATE_STALE');
  const rows=await db.query<{id:string;encrypted_payload:string}>(stmt('SELECT id,encrypted_payload FROM certificate_entry WHERE batch_id=? ORDER BY id',batchId)),entries=[];
  for(const r of rows)entries.push({...await decryptPayload(keys.roster,'certificate:'+b.id+':'+r.id,r.encrypted_payload) as Entry,serial:r.id});
- return {html:certificateHtml(entries),count:entries.length,privateOnly:true as const};
+ if(await countAudit(db,s)!==audit)throw Error('CERTIFICATE_STALE');return {html:certificateHtml(entries),count:entries.length,privateOnly:true as const};
 }
 export async function operationalReport(db:Database,p:Principal,s:Scope,authority:'LOCAL'|'CLOUD',now=new Date()){
  await guard(db,p,s,authority,now);const n=async(sql:string,...args:string[])=>(await db.query<{n:number}>(stmt(sql,...args)))[0]!.n;
