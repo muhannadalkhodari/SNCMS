@@ -1,3 +1,5 @@
+import {transitionRound} from './timing.ts';
+import {displayProjection} from './display.ts';
 import {Hono} from 'hono';import {getCookie} from 'hono/cookie';
 import type {AuthOptions} from '../auth/http.ts';import type {Database} from '../db/port.ts';
 import {readOwnCard,writeOwnCard,type CardCommand} from './cards.ts';
@@ -7,6 +9,7 @@ export interface RoboticsRuntime{db:Database;authority:'LOCAL'|'CLOUD';synthetic
 export function roboticsRoutes(options:AuthOptions,runtime:RoboticsRuntime){
  if(!runtime.syntheticOnly)throw Error('ROBOTICS_RUNTIME_NOT_ACCEPTED');
  const app=new Hono(),cookie=options.secureCookies?'__Host-sncms_session':'sncms_dev_session';
+ app.get('/public/displays',async c=>{try{return c.json(await displayProjection(runtime.db))}catch{return c.json({error:'DISPLAY_UNAVAILABLE'},503)}});
  app.get('/tasks/:taskId/card',async c=>{
   const token=getCookie(c,cookie),p=token?await options.service.authenticate(token):null;if(!p)return c.json({error:'UNAUTHENTICATED'},401);
   try{return c.json(await readOwnCard(runtime.db,p,c.req.param('taskId')))}catch{return c.json({error:'NOT_FOUND'},404)}
@@ -41,10 +44,11 @@ export function roboticsRoutes(options:AuthOptions,runtime:RoboticsRuntime){
    let b:unknown;try{b=JSON.parse(raw)}catch{return c.json({error:'INVALID_REQUEST'},400)}
    if(!b||typeof b!=='object'||Array.isArray(b))return c.json({error:'INVALID_REQUEST'},400);
    const v=b as Record<string,unknown>,task=c.req.param('taskId'),attempt=c.req.param('attemptId');
+   if(['start','end'].includes(c.req.param('action'))&&Object.keys(v).length===0){try{return c.json(await transitionRound(runtime.db,p,task,attempt,c.req.param('action')==='start'?'START':'END',runtime.authority))}catch(e){return c.json({error:e instanceof Error&&e.message==='NOT_FOUND'?'NOT_FOUND':'ROUND_NOT_READY'},e instanceof Error&&e.message==='NOT_FOUND'?404:409)}}
    if(c.req.param('action')==='refresh'&&Object.keys(v).length===0){try{return c.json(await refreshReconciliation(runtime.db,p,task,attempt,runtime.authority))}catch{return c.json({error:'REVIEW_REQUIRED'},409)}}
    if(!Number.isSafeInteger(v.expectedApprovalRevision)||typeof v.reasonCode!=='string')return c.json({error:'INVALID_REQUEST'},400);
    try{
-    if(c.req.param('action')==='approve'&&Object.keys(v).length===5&&typeof v.matchId==='string'&&typeof v.inputDigest==='string'&&Number.isSafeInteger(v.matchRevision))return c.json(await approveRound(runtime.db,p,task,attempt,{matchId:v.matchId,matchRevision:v.matchRevision as number,inputDigest:v.inputDigest,expectedApprovalRevision:v.expectedApprovalRevision as number,reasonCode:v.reasonCode},runtime.authority),201);
+    if(['approve','approve-and-announce'].includes(c.req.param('action'))&&Object.keys(v).length===5&&typeof v.matchId==='string'&&typeof v.inputDigest==='string'&&Number.isSafeInteger(v.matchRevision))return c.json(await approveRound(runtime.db,p,task,attempt,{matchId:v.matchId,matchRevision:v.matchRevision as number,inputDigest:v.inputDigest,expectedApprovalRevision:v.expectedApprovalRevision as number,reasonCode:v.reasonCode,announce:c.req.param('action')==='approve-and-announce'},runtime.authority),201);
     if(c.req.param('action')==='correction'&&Object.keys(v).length===4&&typeof v.decisionRef==='string'&&v.reviewedOutsideSystem===true)return c.json(await requestCorrection(runtime.db,p,task,attempt,{decisionRef:v.decisionRef,reviewedOutsideSystem:true,expectedApprovalRevision:v.expectedApprovalRevision as number,reasonCode:v.reasonCode},runtime.authority),201);
     return c.json({error:'INVALID_REQUEST'},400);
    }catch(e){return c.json({error:e instanceof Error&&e.message==='NOT_FOUND'?'NOT_FOUND':'REVIEW_REQUIRED'},e instanceof Error&&e.message==='NOT_FOUND'?404:409)}

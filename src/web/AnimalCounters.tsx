@@ -1,0 +1,16 @@
+import {useState} from 'react';
+import type {AnimalFacts,AnimalCount,AnimalType,RobotCategory} from '../core/robotics/animals.ts';
+const places:Record<AnimalCount['location'],string>={SEA:'البحر',FOREST:'الغابة',DESERT:'البادية',RIVER:'النهر',ISLAND:'الجزيرة',SUMMIT:'قمة الجبل',OUTSIDE:'خارج المناطق'};
+const animals:Record<AnimalType,string>={AQUATIC:'مائي',GREEN:'أخضر',DESERT:'صحراوي'};
+const inv:Record<AnimalType,number>={AQUATIC:10,GREEN:10,DESERT:5};
+const correct:Partial<Record<AnimalCount['location'],AnimalType>>={SEA:'AQUATIC',FOREST:'GREEN',DESERT:'DESERT',RIVER:'AQUATIC',ISLAND:'GREEN',SUMMIT:'GREEN'};
+const placement:Record<AnimalCount['placement'],string>={TARGET_OVERLAP:'ملامس الهدف',INSIDE_NO_OVERLAP:'داخل المنطقة',ZERO:'صفر النقاط'};
+export function AnimalCounters({facts,category,onChange}:{facts:AnimalFacts;category:RobotCategory;onChange:(v:AnimalFacts)=>void}){
+ const [location,setLocation]=useState<AnimalCount['location']>('SEA');
+ const count=(type:AnimalType,place:AnimalCount['placement'])=>facts.observations.find(x=>x.type===type&&x.location===location&&x.placement===place)?.count??0;
+ const used=(type:AnimalType)=>facts.observations.filter(x=>x.type===type).reduce((n,x)=>n+x.count,0);
+ function adjust(type:AnimalType,place:AnimalCount['placement'],delta:number){const n=count(type,place)+delta;if(n<0||delta>0&&used(type)>=inv[type])return;const rest=facts.observations.filter(x=>!(x.type===type&&x.location===location&&x.placement===place));onChange({...facts,observations:n?[...rest,{type,location,placement:place,count:n}]:rest})}
+ return <div className="animal-counter"><div className="inventory">{Object.entries(animals).map(([type,label])=><span key={type} className="pill">{label} {used(type as AnimalType)}/{inv[type as AnimalType]}</span>)}</div><div className="counter-tabs">{Object.entries(places).map(([k,label])=><button className={location===k?'primary':'secondary'} key={k} onClick={()=>setLocation(k as AnimalCount['location'])}>{label}</button>)}</div><h3>{places[location]}</h3><p className="muted">أضف الحيوانات الموجودة فعلياً. لا تحتسب الحيوان مرتين.</p>
+ {Object.entries(animals).map(([key,label])=>{const type=key as AnimalType;return <article className="animal-group" key={type}><h4>{label} {correct[location]===type?'· النوع الصحيح':''}</h4>{(location==='OUTSIDE'?['ZERO']:['TARGET_OVERLAP','INSIDE_NO_OVERLAP','ZERO'] as const).map(k=>{const place=k as AnimalCount['placement'];return <div className="count-row" key={place}><span>{placement[place]}</span><button className="secondary" disabled={count(type,place)===0} aria-label={'إنقاص '+label+' '+placement[place]} onClick={()=>adjust(type,place,-1)}>−</button><strong>{count(type,place)}</strong><button className="secondary" disabled={used(type)>=inv[type]} aria-label={'زيادة '+label+' '+placement[place]} onClick={()=>adjust(type,place,1)}>+</button></div>})}</article>})}
+ {category==='UNI'&&<label>حالة المكعب البني على القمة<select value={facts.brownOnSummit===null?'':String(facts.brownOnSummit)} onChange={e=>onChange({...facts,brownOnSummit:e.target.value===''?null:e.target.value==='true'})}><option value="">لم يتحقق</option><option value="true">باقٍ</option><option value="false">غير موجود</option></select></label>}</div>
+}

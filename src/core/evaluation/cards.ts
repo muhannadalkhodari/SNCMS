@@ -34,7 +34,8 @@ function guard(s:Scope,p:Principal,chief:boolean,authority:string,at:string){
 }
 export async function readEvaluationCard(db:Database,p:Principal,taskId:string,authority:'LOCAL'|'CLOUD'){
  const s=await scope(db,p,taskId,authority),head=(await db.query<Card>(stmt('SELECT * FROM evaluation_card_rev WHERE task_id=? ORDER BY rev DESC LIMIT 1',taskId)))[0];
- return {taskId,department:s.department,component:s.component,teamId:s.team_id,ruleVersionId:s.rule_version_id,epochId:s.epoch_id,max:max(s),revision:head?.rev??0,payload:head?JSON.parse(head.payload_json):null,approved:!!await approval(db,s)&&!await openCorrection(db,s)};
+ const team=(await db.query<{name:string;code:string}>(stmt('SELECT coalesce(final_name,initial_name) name,team_code code FROM team WHERE id=? AND season_id=?',s.team_id,s.season_id)))[0];
+ return {team,taskId,department:s.department,component:s.component,teamId:s.team_id,ruleVersionId:s.rule_version_id,epochId:s.epoch_id,max:max(s),revision:head?.rev??0,payload:head?JSON.parse(head.payload_json):null,approved:!!await approval(db,s)&&!await openCorrection(db,s)};
 }
 export async function writeEvaluationCard(db:Database,p:Principal,taskId:string,input:{expectedRevision:number;epochId:string;ruleVersionId:string;commandUuid:string;value:unknown},authority:'LOCAL'|'CLOUD',now=new Date()){
  const s=await scope(db,p,taskId,authority);if(s.rule_version_id!==input.ruleVersionId||s.epoch_id!==input.epochId||!Number.isSafeInteger(input.expectedRevision)||input.expectedRevision<0||!/^[a-f0-9-]{36}$/i.test(input.commandUuid))throw Error('EVALUATION_CONTEXT');
@@ -65,7 +66,8 @@ async function derive(db:Database,s:Scope,committeeValue?:string){
 }
 export async function readEvaluationReview(db:Database,p:Principal,taskId:string,authority:'LOCAL'|'CLOUD',committeeValue?:string){
  const s=await scope(db,p,taskId,authority,true),d=await derive(db,s,committeeValue),old=await approval(db,s);
- return {taskId,teamId:s.team_id,department:s.department,component:s.component,max:max(s),epochId:s.epoch_id,ruleVersionId:s.rule_version_id,cards:d.cards.map(c=>({taskId:c.task_id,revisionId:c.id,score:c.score_n===null?null:{numerator:c.score_n,denominator:c.score_d}})),candidate:d.result,inputDigest:d.digest,policy:d.aggregation,approval:old};
+ const team=(await db.query<{name:string;code:string}>(stmt('SELECT coalesce(final_name,initial_name) name,team_code code FROM team WHERE id=? AND season_id=?',s.team_id,s.season_id)))[0];
+ return {team,taskId,teamId:s.team_id,department:s.department,component:s.component,max:max(s),epochId:s.epoch_id,ruleVersionId:s.rule_version_id,cards:d.cards.map(c=>({taskId:c.task_id,revisionId:c.id,score:c.score_n===null?null:{numerator:c.score_n,denominator:c.score_d}})),candidate:d.result,inputDigest:d.digest,policy:d.aggregation,approval:old};
 }
 export async function approveEvaluation(db:Database,p:Principal,taskId:string,input:{inputDigest:string;reasonCode:string;committeeValue?:string},authority:'LOCAL'|'CLOUD',now=new Date()){
  const s=await scope(db,p,taskId,authority,true);if(!/^[A-Z0-9_]{3,64}$/.test(input.reasonCode))throw Error('REASON_REQUIRED');

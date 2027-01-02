@@ -3,7 +3,7 @@ import {AuthService,provisionUser} from '../core/auth/service.ts';
 import {registerField2027,persistDraw} from '../core/robotics/draw.ts';
 import {assignRoundStaff} from '../core/robotics/staff.ts';
 /** Disposable development fixture only. Do not use to initialize a real competition. */
-export async function seedSyntheticRound(db:Database,password:string,mode:'SINGLE'|'DUAL'='SINGLE',state:'RUNNING'|'ENDED'='ENDED'){
+export async function seedSyntheticRound(db:Database,password:string,mode:'SINGLE'|'DUAL'='SINGLE',state:'PLANNED'|'RUNNING'|'ENDED'='ENDED'){
  const at=new Date().toISOString(),service=new AuthService(db);
  const judge=await provisionUser(db,'demo.judge',password),judgeB=await provisionUser(db,'demo.judgeb',password),chief=await provisionUser(db,'demo.chief',password),camera=await provisionUser(db,'demo.camera',password);
  const layout=await registerField2027(db,at),season='demo-robotics',category='demo-school';

@@ -38,3 +38,16 @@ The field route (/judge or /desk) uses a phone-first layout; /admin has a respon
 
 The registration workflow is intentionally isolated from real Forms, Sheets and participant data. A local disposable demo can be started with `SNCMS_SYNTHETIC_DEMO=1`, `SNCMS_AUTH_ORIGIN=http://127.0.0.1:5173` and a protected `SNCMS_DEMO_PASSWORD` of at least 12 characters; do not set a persistent DB path. Start `npm run dev:api` and `npm run dev:web` as usual. The synthetic registrar login is `demo.registrar`, with the password you supply. Demo season and epoch IDs are displayed in the test fixtures (`demo-season`, `demo-epoch`). The source headers are synthetic and intentionally do not match the live source. Registration services are absent from the ordinary Worker runtime and production configuration; no connector tokens, real data, or documents are included.
 Both copied snapshot imports use a full preview, keyed identity, encrypted private payload, explicit staging, and checkpointed row-atomic batches; failures remain traceable. The end-to-end synthetic test exercises payment/contact, both forms, scoped eligibility, signed-consent evidence, roster lock and an allowlisted profile candidate, not publication. Actual file storage, operator authorization/TLS and cloud invocation limits require later operational acceptance.
+
+## Adopted product UX rebuild (synthetic checkpoint)
+
+See [product route and acceptance contract](docs/product-rebuild.md). For the new local synthetic product (24 fictional teams, 48 planned matches, two fields), use:
+```sh
+export SNCMS_SYNTHETIC_DEMO=1 SNCMS_PRODUCT_DEMO=1 SNCMS_AUTH_ORIGIN=http://127.0.0.1:5173
+# Supply a strong disposable SNCMS_DEMO_PASSWORD via environment; do not commit it.
+npm run dev:api
+# In a separate terminal: npm run dev:web
+```
+Accounts: demo.manager, demo.registrar, demo.judge, demo.judgeb, demo.chief, demo.reception, demo.research, demo.social. The public routes /display/arena?hall=1, /display/arena?hall=2 and /display/schedule require no account. The simulated time no longer starts a match; the assigned judge must trigger the real API. Data never comes from the real registration forms. Product accounts, staffing directory, active-season desk, phased judging, and display routes are development checkpoints, not final acceptance.
+
+For an isolated offline synthetic product use a **new** dedicated data directory with SNCMS_OFFLINE_PRODUCT=1 in addition to the existing HTTPS/TLS setup. A legacy fixture database cannot silently be converted; the product marker and registration key are local only. No live site is authorized by this repository. Cloud product routes are gated by an explicit synthetic runtime flag and require an independently provisioned test D1 dataset and acceptance.

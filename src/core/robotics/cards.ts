@@ -1,3 +1,4 @@
+import {clockEvents} from './timing.ts';
 import {stmt,type Database} from '../db/port.ts';
 import {sha256} from '../auth/crypto.ts';
 import type {Principal} from '../auth/service.ts';
@@ -26,8 +27,9 @@ async function cardHead(db:Database,a:Assignment){
 }
 export async function readOwnCard(db:Database,p:Principal,taskId:string){
  const a=await assignment(db,p,taskId),draw=await drawPieces(db,a),{head}=await cardHead(db,a);
- return {taskId:a.task_id,attemptId:a.attempt_id,drawId:a.draw_id,ruleVersionId:a.rule_version_id,epochId:a.epoch_id,category:a.code,kind:a.kind,attemptState:a.state,role:a.role,allowedSlots:allowedSlots(a),draw,
- revision:head?.num??0,state:head?.state??null,payload:head?{shared:JSON.parse(head.shared_json),teams:JSON.parse(head.team_json)}:null};
+ const teams=await db.query<{slot:string;team_code:string;team_name:string}>(stmt('SELECT rs.slot,t.team_code,coalesce(t.final_name,t.initial_name) team_name FROM round_slot rs JOIN team t ON t.id=rs.team_id AND t.season_id=rs.season_id WHERE rs.round_id=? ORDER BY rs.slot',a.round_id));
+ return {teams,taskId:a.task_id,attemptId:a.attempt_id,drawId:a.draw_id,ruleVersionId:a.rule_version_id,epochId:a.epoch_id,category:a.code,kind:a.kind,attemptState:a.state,role:a.role,allowedSlots:allowedSlots(a),draw,
+ clock:await clockEvents(db,a.attempt_id),serverNow:new Date().toISOString(),revision:head?.num??0,state:head?.state??null,payload:head?{shared:JSON.parse(head.shared_json),teams:JSON.parse(head.team_json)}:null};
 }
 export interface CardCommand{taskId:string;attemptId:string;epochId:string;ruleVersionId:string;drawId:string;expectedRevision:number;commandUuid:string;state:'DRAFT'|'SUBMITTED';payload:unknown}
 export async function writeOwnCard(db:Database,p:Principal,input:CardCommand,authority:'LOCAL'|'CLOUD',now=new Date()){

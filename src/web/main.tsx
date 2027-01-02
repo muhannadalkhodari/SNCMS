@@ -1,3 +1,5 @@
+import {ProductApp} from './ProductApp.tsx';
+import {LiveDisplay} from './LiveDisplay.tsx';
 import {deviceVault} from './offline/vault.ts';
 import {CertificateDesk} from './CertificateDesk.tsx';
 import {SkillsDesk} from './SkillsDesk.tsx';
@@ -14,7 +16,9 @@ import '@fontsource/nunito/900.css';
 import './styles.css';
 const root = document.getElementById('root');
 if (!root) throw new Error('Root element missing');
-createRoot(root).render(location.pathname==='/certificates'?<CertificateDesk/>:location.pathname==='/skills'?<SkillsDesk/>:location.pathname==='/volunteers'?<VolunteerDesk/>:location.pathname==='/paper'?<PaperDesk/>:location.pathname==='/offline'?<OfflineWorkspace/>:location.pathname==='/results'?<PublicResults/>:location.pathname==='/arena'?<PublicResults arena/>:<App />);
+const reactRoot=createRoot(root);
+const explicitRoute=['/display/arena','/display/schedule','/certificates','/skills','/volunteers','/paper','/offline','/results','/arena'].includes(location.pathname);
+if(!explicitRoute){fetch('/api/v1/product/available',{cache:'no-store',credentials:'omit'}).then(r=>r.ok?reactRoot.render(<ProductApp/>):reactRoot.render(<App/>)).catch(()=>reactRoot.render(<App/>));}else reactRoot.render(location.pathname==='/display/arena'?<LiveDisplay/>:location.pathname==='/display/schedule'?<LiveDisplay board/>:location.pathname==='/certificates'?<CertificateDesk/>:location.pathname==='/skills'?<SkillsDesk/>:location.pathname==='/volunteers'?<VolunteerDesk/>:location.pathname==='/paper'?<PaperDesk/>:location.pathname==='/offline'?<OfflineWorkspace/>:location.pathname==='/results'?<PublicResults/>:location.pathname==='/arena'?<PublicResults arena/>:<App />);
 
 if(import.meta.env.PROD&&location.protocol==='https:'&&'serviceWorker' in navigator){void navigator.serviceWorker.register('/sw.js').catch(()=>{});}
 

@@ -774,6 +774,37 @@ export const migrations: readonly Migration[] = [{
  ...['certificate_batch','certificate_entry','certificate_approval'].flatMap(t=>[`CREATE TRIGGER ${t}_immutable BEFORE UPDATE ON ${t} BEGIN SELECT RAISE(ABORT,'CERTIFICATE_IMMUTABLE'); END`,`CREATE TRIGGER ${t}_no_delete BEFORE DELETE ON ${t} BEGIN SELECT RAISE(ABORT,'CERTIFICATE_IMMUTABLE'); END`])
  ],
  down:['DROP TABLE certificate_approval','DROP TABLE certificate_entry','DROP TABLE certificate_batch']
+},{
+ version:35,name:'manual-round-timing-events',
+ up:[
+ `CREATE TABLE round_timing_event (
+   id TEXT PRIMARY KEY NOT NULL, attempt_id TEXT NOT NULL REFERENCES round_attempt(id), epoch_id TEXT NOT NULL REFERENCES authority_epoch(id),
+   actor_id TEXT NOT NULL REFERENCES user_account(id), kind TEXT NOT NULL CHECK(kind IN('START','END')),
+   occurred_at TEXT NOT NULL, duration_ms INTEGER NOT NULL CHECK(duration_ms IN(150000,240000)), UNIQUE(attempt_id,kind)
+ ) STRICT`,
+ `CREATE TRIGGER round_timing_event_immutable BEFORE UPDATE ON round_timing_event BEGIN SELECT RAISE(ABORT,'ROUND_TIMING_IMMUTABLE'); END`,
+ `CREATE TRIGGER round_timing_event_no_delete BEFORE DELETE ON round_timing_event BEGIN SELECT RAISE(ABORT,'ROUND_TIMING_IMMUTABLE'); END`
+ ],
+ down:['DROP TABLE round_timing_event']
+},{
+ version:36,name:'explicit-competition-round-group',
+ up:[
+ `CREATE TABLE competition_round_group (
+    round_id TEXT PRIMARY KEY NOT NULL REFERENCES round(id),
+    wave INTEGER NOT NULL CHECK(wave BETWEEN 1 AND 4)
+ ) STRICT`
+ ],
+ down:['DROP TABLE competition_round_group']
+},{
+ version:37,name:'season-staff-directory',
+ up:[
+ `CREATE TABLE staff_profile (
+    season_id TEXT NOT NULL REFERENCES season(id), user_id TEXT NOT NULL REFERENCES user_account(id),
+    display_name TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN('STAFF','JUDGE','VOLUNTEER')),
+    created_at TEXT NOT NULL, PRIMARY KEY(season_id,user_id)
+ ) STRICT`
+ ],
+ down:['DROP TABLE staff_profile']
 }];
 const ledger = `CREATE TABLE IF NOT EXISTS schema_migration (
   version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL

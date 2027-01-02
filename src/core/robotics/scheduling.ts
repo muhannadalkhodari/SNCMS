@@ -3,7 +3,7 @@ import {utcInstant} from '../operations/deadlines.ts';
 export interface ScheduleTeam {id:string;categoryId:string}
 export interface TimeSlot {id:string;resourceId:string;startsAt:string;endsAt:string}
 export interface Busy {teamId?:string;resourceId?:string;startsAt:string;endsAt:string}
-export interface Pair {categoryId:string;teamA:string;teamB:string;kind:'NORMAL'|'SUPPORT';countA:boolean;countB:boolean}
+export interface Pair {categoryId:string;teamA:string;teamB:string;kind:'NORMAL'|'SUPPORT';countA:boolean;countB:boolean;wave?:number}
 export interface ScheduledPair extends Pair {slot:TimeSlot}
 export interface ScheduleProposal {matches:ScheduledPair[];unresolved:Pair[];unpairedTeams:string[];seed:string}
 const minRoundMs=150_000;
@@ -19,10 +19,10 @@ export async function buildPairs(teams:readonly ScheduleTeam[],seed:string){
  const result:Pair[]=[],unpairedTeams:string[]=[];
  for(const [categoryId,group] of [...grouped.entries()].sort(([a],[b])=>a.localeCompare(b))){
   const ids=(await order(group,seed)).map(x=>x.id),n=ids.length;
-  const add=(teamA:string,teamB:string)=>result.push({categoryId,teamA,teamB,kind:'NORMAL',countA:true,countB:true});
+  const add=(teamA:string,teamB:string,wave?:number)=>result.push({categoryId,teamA,teamB,kind:'NORMAL',countA:true,countB:true,...(wave?{wave}:{})});
   if(n===1){unpairedTeams.push(ids[0]!);continue}
   if(n%2===0){
-   const ring=[...ids];for(let wave=0;wave<4;wave++){for(let i=0;i<n/2;i++)add(ring[i]!,ring[n-1-i]!);ring.splice(1,0,ring.pop()!);}
+   const ring=[...ids];for(let wave=0;wave<4;wave++){for(let i=0;i<n/2;i++)add(ring[i]!,ring[n-1-i]!,wave+1);ring.splice(1,0,ring.pop()!);}
   }else if(n===3){for(let k=0;k<2;k++)for(let i=0;i<n;i++)add(ids[i]!,ids[(i+1)%n]!);}
   else{for(const offset of [1,2])for(let i=0;i<n;i++)add(ids[i]!,ids[(i+offset)%n]!);}
  }

@@ -1,3 +1,4 @@
+import {productRoutes,type ProductRuntime} from './product/http.ts';
 import {bodyLimit} from 'hono/body-limit';
 import { Hono } from 'hono';
 import { authRoutes, type AuthOptions } from './auth/http.ts';
@@ -9,6 +10,7 @@ export interface AppConfig {
   readonly mode: RuntimeMode;
   readonly version: string;
   readonly auth?: AuthOptions;
+  readonly product?: ProductRuntime;
   readonly registration?: RegistrationRuntime;
   readonly robotics?: RoboticsRuntime;
   readonly evaluation?: EvaluationRuntime;
@@ -31,6 +33,7 @@ export function createApp(config: AppConfig) {
   app.get('/api/v1/health', c =>
     c.json({ service: 'SNCMS', status: 'ok', mode: config.mode, version: config.version })
   );
+  if(config.auth&&config.product)app.route('/api/v1/product',productRoutes(config.auth,config.product));
   if (config.auth) app.route('/api/v1/auth', authRoutes(config.auth));
   if(config.auth&&config.registration&&config.mode==='local')app.route('/api/v1/registration',registrationRoutes(config.auth,config.registration));
   if(config.auth&&config.robotics)app.route('/api/v1/robotics',roboticsRoutes(config.auth,config.robotics));
