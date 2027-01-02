@@ -60,3 +60,10 @@ export async function operationalReport(db:Database,p:Principal,s:Scope,authorit
  await guard(db,p,s,authority,now);const n=async(sql:string,...args:string[])=>(await db.query<{n:number}>(stmt(sql,...args)))[0]!.n;
  return {acceptedTeams:await n("SELECT COUNT(*) n FROM team WHERE season_id=? AND category_id=? AND registration_status='ACCEPTED'",s.seasonId,s.categoryId),lockedRosters:await n("SELECT COUNT(*) n FROM team WHERE season_id=? AND category_id=? AND roster_status='LOCKED'",s.seasonId,s.categoryId),approvedRounds:await n("SELECT COUNT(DISTINCT p.attempt_id) n FROM round_approval p JOIN round_attempt a ON a.id=p.attempt_id WHERE a.season_id=? AND a.category_id=?",s.seasonId,s.categoryId),volunteerTasks:await n("SELECT COUNT(*) n FROM volunteer_assignment a JOIN volunteer_shift v ON v.id=a.shift_id WHERE v.season_id=? AND v.category_id=?",s.seasonId,s.categoryId),approvedCertificateBatches:await n("SELECT COUNT(*) n FROM certificate_approval a JOIN certificate_batch b ON b.id=a.batch_id WHERE b.season_id=? AND b.category_id=?",s.seasonId,s.categoryId)};
 }
+
+/** Authorized private pre-approval review of actual recipients, not a public projection. */
+export async function previewCertificates(db:Database,p:Principal,batchId:string,keys:Keys,authority:'LOCAL'|'CLOUD',now=new Date()){
+ const b=await getBatch(db,batchId);if(!b)throw Error('NOT_FOUND');const s={seasonId:b.season_id,categoryId:b.category_id,epochId:b.epoch_id};await guard(db,p,s,authority,now);
+ const current=await collect(db,s,b.approval_id,b.kind,keys);if(current.review.length||current.digest!==b.input_digest)throw Error('CERTIFICATE_STALE');
+ return {entries:current.entries.map(({name,team,title,category})=>({name,team,title,category})),createdBySelf:b.created_by===p.userId};
+}

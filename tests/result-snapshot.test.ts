@@ -1,3 +1,4 @@
+import {productCertificateDesk,productCertificateAction} from '../src/core/product/certificates.ts';
 import {stageCertificates,approveCertificates,exportCertificates,operationalReport} from '../src/core/certificates/service.ts';import {deriveImportKeys,encryptPayload} from '../src/core/registration/crypto.ts';
 import {signPublicPacket,importPublicPacket,readReplica} from '../src/core/sync/public-replica.ts';
 import {publicProjection,stageSyntheticPublication,readPublicResult,readArena} from '../src/core/results/publication.ts';import {createApp} from '../src/core/app.ts';
@@ -84,6 +85,14 @@ async function scenario(db:Database){
  const printable=await exportCertificates(db,a.principal,cert.id,certKeys,'LOCAL',now);assert.match(printable.html,/طالب تجريبي/);assert.doesNotMatch(printable.html,/0900000000|birthDateRaw|identity_key/);assert.equal(printable.privateOnly,true);
  assert.equal((await operationalReport(db,a.principal,{seasonId:'s',categoryId:'c',epochId:'e'},'LOCAL',now)).approvedCertificateBatches,1);
  const awards=await stageCertificates(db,b.principal,{seasonId:'s',categoryId:'c',epochId:'e'},approved.id,'AWARDS',certKeys,'LOCAL',now);assert.equal(awards.count,4);
+ await db.batch([stmt("UPDATE season SET status='ACTIVE' WHERE id='s'")]);
+ const desk=await productCertificateDesk(db,a.principal,'SCHOOL','LOCAL');assert.equal(desk.resultRevision,1);
+ await assert.rejects(productCertificateDesk(db,pp.principal,'SCHOOL','LOCAL'),/NOT_FOUND/);
+ const preview=await productCertificateAction(db,a.principal,certKeys.roster,'SCHOOL','preview',{batchId:awards.id},'LOCAL');assert.match(JSON.stringify(preview),/Synthetic Team/);
+ await assert.rejects(productCertificateAction(db,b.principal,certKeys.roster,'SCHOOL','approve',{batchId:awards.id,confirmed:true},'LOCAL'),/APPROVAL_REQUIRED/);
+ await assert.rejects(productCertificateAction(db,a.principal,certKeys.roster,'SCHOOL','stage',{kind:'AWARDS',resultRevision:99},'LOCAL'),/RESULT_REQUIRED/);
+ await productCertificateAction(db,a.principal,certKeys.roster,'SCHOOL','approve',{batchId:awards.id,confirmed:true},'LOCAL');
+ const privateFile=await productCertificateAction(db,a.principal,certKeys.roster,'SCHOOL','export',{batchId:awards.id},'LOCAL');assert.match(JSON.stringify(privateFile),/Synthetic Team/);
  const next=await stageResults(db,b.principal,s,'LOCAL',1,now);assert.equal(next.revision,2);assert.equal((await readPublicResult(db,'s','c'))?.revision,1);
  await db.batch([stmt('UPDATE team SET final_name=?,revision=2 WHERE id=?','Synthetic Changed','t')]);
  await assert.rejects(approveResults(db,a.principal,s,'LOCAL',{...approval,snapshotId:next.id,digest:next.digest},now),/STALE_RESULT_INPUT/);
