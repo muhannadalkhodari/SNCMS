@@ -7,9 +7,9 @@ import { migrate, rollbackSynthetic } from '../src/core/db/migrations.ts';
 import { stmt, type Database } from '../src/core/db/port.ts';
 const now='2027-01-01T00:00:00.000Z';
 async function contract(db:Database) {
-  assert.equal(await migrate(db,now),39);
-  assert.equal(await migrate(db,now),39);
-  assert.equal((await db.query(stmt('SELECT * FROM schema_migration'))).length,39);
+  assert.equal(await migrate(db,now),40);
+  assert.equal(await migrate(db,now),40);
+  assert.equal((await db.query(stmt('SELECT * FROM schema_migration'))).length,40);
   await db.batch([stmt("INSERT INTO season(id,slug,title,status,timezone,created_at) VALUES (?,?,?,?,?,?)",'s1','synthetic','Synthetic','DRAFT','UTC',now)]);
   const category=stmt('INSERT INTO category(id,season_id,code,label,min_roster,max_roster,max_round_score,age_rule,grade_rule,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)','c1','s1','SCHOOL','Synthetic',3,6,200,'test','test',now);
   await db.batch([category]);
@@ -27,6 +27,7 @@ async function contract(db:Database) {
 }
 async function rollback(db:Database){
   await migrate(db,now);
+  await rollbackSynthetic(db,40,'DISPOSABLE_SYNTHETIC_DATABASE');
   await rollbackSynthetic(db,39,'DISPOSABLE_SYNTHETIC_DATABASE');
   await rollbackSynthetic(db,38,'DISPOSABLE_SYNTHETIC_DATABASE');
   await rollbackSynthetic(db,37,'DISPOSABLE_SYNTHETIC_DATABASE');
@@ -68,7 +69,7 @@ async function rollback(db:Database){
   await rollbackSynthetic(db,1,'DISPOSABLE_SYNTHETIC_DATABASE');
   assert.equal((await db.query(stmt('SELECT * FROM schema_migration'))).length,0);
   await assert.rejects(db.query(stmt('SELECT * FROM season')));
-  assert.equal(await migrate(db,now),39);
+  assert.equal(await migrate(db,now),40);
 }
 test('SQLite migration, integrity, transaction rollback',async()=>{const db=new SqliteDatabase(':memory:');try{await contract(db)}finally{db.close()}});
 test('SQLite isolated schema rollback and reapply',async()=>{const db=new SqliteDatabase(':memory:');try{await rollback(db)}finally{db.close()}});

@@ -15,12 +15,12 @@ test('paper original + independent reviewers + exact card command for two judges
   const headers={Cookie:'sncms_dev_session='+pa.token};
   const imageResponse=await api.request('/tasks/'+taskA+'/original/'+ids[0],{headers});assert.equal(imageResponse.status,200);assert.ok(Number(imageResponse.headers.get('X-Scan-Width'))>=500);assert.ok((await imageResponse.arrayBuffer()).byteLength>1000000);
   const forbidden=await api.request('/tasks/'+taskA+'/original/'+ids[0],{headers:{Cookie:'sncms_dev_session='+f.j.token}});assert.equal(forbidden.status,404);
-  const body={expectedRevision:0,scanIds:ids,payload:payload(assignment.role),originalVerified:true,reasonCode:'ORIGINAL_VISUALLY_REVIEWED'};
+  const facts=payload(assignment.role);const withEvents={...facts,teams:facts.teams.map(t=>({...t,waterEvents:[{id:'reviewerA_event',startedMs:1000,endedMs:2000}]}))};const body={expectedRevision:0,scanIds:ids,payload:withEvents,originalVerified:true,reasonCode:'ORIGINAL_VISUALLY_REVIEWED'};
   await assert.rejects(submitPaperReview(db,pa.principal,taskA,body,'LOCAL',async()=>false),/ORIGINAL_REQUIRED/);
   await submitPaperReview(db,pa.principal,taskA,body,'LOCAL',hasOriginal);
   assert.equal((await readPaperReview(db,pb.principal,taskB,'LOCAL')).own,null);await assert.rejects(commitPaperReview(db,pa.principal,taskA,'LOCAL',hasOriginal),/CONFLICT/);
   await submitPaperReview(db,pb.principal,taskB,{...body,payload:payload(assignment.role,'FULL')},'LOCAL',hasOriginal);assert.equal((await readPaperReview(db,pb.principal,taskB,'LOCAL')).status,'CONFLICT');await assert.rejects(commitPaperReview(db,pb.principal,taskB,'LOCAL',hasOriginal),/CONFLICT/);
-  await submitPaperReview(db,pb.principal,taskB,{...body,expectedRevision:1},'LOCAL',hasOriginal);assert.equal((await readPaperReview(db,pa.principal,taskA,'LOCAL')).status,'MATCHED');
+  await submitPaperReview(db,pb.principal,taskB,{...body,expectedRevision:1,payload:{...withEvents,teams:withEvents.teams.map(t=>({...t,waterEvents:[{id:'reviewerB_otherid',startedMs:1000,endedMs:2000}]}))}},'LOCAL',hasOriginal);assert.equal((await readPaperReview(db,pa.principal,taskA,'LOCAL')).status,'MATCHED');
   const c=await commitPaperReview(db,pb.principal,taskB,'LOCAL',hasOriginal);assert.equal(c.replayed,false);assert.equal((await commitPaperReview(db,pb.principal,taskB,'LOCAL',hasOriginal)).replayed,true);
  }
  assert.equal((await db.query(stmt("SELECT id FROM judge_card_rev WHERE source='PAPER'"))).length,2);

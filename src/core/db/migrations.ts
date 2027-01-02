@@ -837,6 +837,17 @@ export const migrations: readonly Migration[] = [{
  ) STRICT`
  ],
  down:['DROP TABLE product_schedule_edit','DROP TABLE product_schedule_draft']
+},{
+ version:40,name:'product-skills-reservations',
+ up:[
+ `CREATE TABLE product_skills_reservation (
+   slot_id TEXT PRIMARY KEY REFERENCES schedule_slot(id), season_id TEXT NOT NULL REFERENCES season(id),
+   category_id TEXT NOT NULL REFERENCES category(id), team_id TEXT NOT NULL REFERENCES team(id),
+   actor_id TEXT NOT NULL REFERENCES user_account(id), created_at TEXT NOT NULL
+ ) STRICT`,
+ `CREATE TRIGGER product_skills_reservation_immutable BEFORE UPDATE ON product_skills_reservation BEGIN SELECT RAISE(ABORT,'IMMUTABLE_SKILLS_RESERVATION'); END`
+ ],
+ down:['DROP TABLE product_skills_reservation']
 }];
 const ledger = `CREATE TABLE IF NOT EXISTS schema_migration (
   version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL

@@ -23,8 +23,8 @@ export function ProductVolunteers(){const [v,setV]=useState<View|null>(null),[ta
  <button className="primary" disabled={busy}>حفظ</button></form>}</section>;
 }
 export function ProductVolunteerTask({taskId,onClose}:{taskId:string;onClose:()=>void}){
- const [t,setT]=useState<{label:string;taskLabel:string;startsAt:string;endsAt:string;revision:number}|null>(null),[msg,setMsg]=useState(''),[busy,setBusy]=useState(false);
+ const [t,setT]=useState<{label:string;taskLabel:string;startsAt:string;endsAt:string;revision:number;camera?:boolean}|null>(null),[msg,setMsg]=useState(''),[busy,setBusy]=useState(false);
  useEffect(()=>{request<typeof t>('/volunteer-task/'+encodeURIComponent(taskId)).then(setT).catch(()=>setMsg('لا توجد مهمة نشطة أو لا صلاحية.'))},[taskId]);
  async function event(){if(!t)return;setBusy(true);try{const r=await request<{revision:number}>('/volunteer-task/'+encodeURIComponent(taskId)+'/event',{kind:t.revision===0?'CHECKED_IN':'COMPLETED',expectedRevision:t.revision});setT({...t,revision:r.revision});setMsg(r.revision===1?'تم تثبيت الحضور':'تم إغلاق المهمة.')}catch{setMsg('لم يؤكد الخادم العملية.')}finally{setBusy(false)}}
- return <section className="panel"><button className="secondary" onClick={onClose}>رجوع</button>{t&&<><h2>{t.taskLabel}</h2><p>{t.label} · {date(t.startsAt,'Asia/Damascus')} إلى {date(t.endsAt,'Asia/Damascus')}</p><button className="primary" disabled={busy||t.revision>=2} onClick={()=>void event()}>{t.revision===0?'تثبيت الحضور':'إنهاء المهمة'}</button></>}{msg&&<p role="status">{msg}</p>}</section>;
+ return <section className="panel"><button className="secondary" onClick={onClose}>رجوع</button>{t&&<><h2>{t.taskLabel}</h2><p>{t.label} · {date(t.startsAt,'Asia/Damascus')} إلى {date(t.endsAt,'Asia/Damascus')}</p>{t.camera?<p>مهمة التصوير مرتبطة بالجولة. لا يتحكم هذا الحساب ببدء الجولة أو النتيجة.</p>:<button className="primary" disabled={busy||t.revision>=2} onClick={()=>void event()}>{t.revision===0?'تثبيت الحضور':'إنهاء المهمة'}</button>}</>}{msg&&<p role="status">{msg}</p>}</section>;
 }

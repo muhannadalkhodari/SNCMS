@@ -16,11 +16,11 @@ const animalLabels={AQUATIC:'مائي',GREEN:'أخضر',DESERT:'صحراوي'};
 const slotLabel=(s:RobotSlot)=>s==='SOLO'?'الفريق':s;
 const secs=(ms:number|null)=>ms===null?'':String(ms/1000);
 function ms(s:string){const n=Number(s);return Number.isFinite(n)&&n>=0?Math.round(n*1000):0}
-function initial(slots:RobotSlot[]):CardPayload{return {shared:{cleanup:{pieces:[],firstAnimalReleaseMs:null,wasteAtRelease:null},animals:{observations:[],brownOnSummit:false},prevention:null},teams:slots.map(slot=>({slot,return:'NONE',leftAfterLastReset:null,waterEvents:[],crossEvents:[],resetEvents:[],collisionEvents:[]}))}}
-function Seconds({label,value,onChange,nullable=false,limit=240}:{label:string;value:number|null;onChange:(n:number|null)=>void;nullable?:boolean;limit?:number}){
+export function initial(slots:RobotSlot[]):CardPayload{return {shared:{cleanup:{pieces:[],firstAnimalReleaseMs:null,wasteAtRelease:null},animals:{observations:[],brownOnSummit:false},prevention:null},teams:slots.map(slot=>({slot,return:'NONE',leftAfterLastReset:null,waterEvents:[],crossEvents:[],resetEvents:[],collisionEvents:[]}))}}
+export function Seconds({label,value,onChange,nullable=false,limit=240}:{label:string;value:number|null;onChange:(n:number|null)=>void;nullable?:boolean;limit?:number}){
  return <label>{label}<input type="number" min="0" max={limit} step=".001" inputMode="decimal" value={secs(value)} onChange={e=>onChange(nullable&&e.target.value===''?null:ms(e.target.value))}/></label>;
 }
-function TeamEditor({t,update,limit,elapsed=()=>0}:{t:TeamFacts;update:(x:TeamFacts)=>void;limit:number;elapsed?:()=>number}){
+export function TeamEditor({t,update,limit,elapsed=()=>0}:{t:TeamFacts;update:(x:TeamFacts)=>void;limit:number;elapsed?:()=>number}){
  return <fieldset><legend>الوقائع الفردية · {slotLabel(t.slot)}</legend>
  <label>حالة العودة<select value={t.return} onChange={e=>update({...t,return:e.target.value as TeamFacts['return']})}><option value="NONE">لا عودة</option><option value="PARTIAL">جزئية</option><option value="FULL">كاملة</option></select></label>
  {t.resetEvents.length>0&&<label>غادر بعد آخر استعادة ثم عاد<select value={t.leftAfterLastReset===null?'':String(t.leftAfterLastReset)} onChange={e=>update({...t,leftAfterLastReset:e.target.value===''?null:e.target.value==='true'})}><option value="">غير محسوم</option><option value="true">نعم</option><option value="false">لا</option></select></label>}

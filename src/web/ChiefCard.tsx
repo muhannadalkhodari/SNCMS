@@ -1,3 +1,4 @@
+import {PaperChiefPanel} from './PaperChiefPanel.tsx';
 import {useEffect,useState} from 'react';
 interface ChiefContext {taskId:string;attemptId:string;attemptState:string;match:{status:string;matchId:string|null;revision:number|null;inputDigest:string;missing:string[];differences:string[];breakdown:{slot:string;score:number|null}[]|null};approval:{id:string;revision:number;match_id:string}|null;correction:{id:string;state:string}|null;evidence:unknown[]|null}
 const labels:Record<string,string>={PENDING:'بانتظار بطاقة',CONFLICT:'تعارض في المشترك',MATCHED:'تطابق مثبت',REVIEW_REQUIRED:'تحتاج مراجعة'};
@@ -12,7 +13,7 @@ export function ChiefCard({taskId,onClose}:{taskId:string;onClose:()=>void}){
   try{const r=await fetch(root+'/attempts/'+encodeURIComponent(ctx.attemptId)+'/'+action,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});if(!r.ok)throw Error();setMessage(action==='approve-and-announce'?'تم اعتماد النتيجة وإعلانها للحلبة.':action==='approve'?'تم الاعتماد الداخلي؛ النشر منفصل.':action==='correction'?'سُجل طلب تصحيح؛ يحتفظ النظام بالإصدار السابق.':'تم تحديث المطابقة.');await read()}catch{setError('تعذر تنفيذ الإجراء. أعد قراءة الوقائع والإصدارات، ولا تتجاوز التعارض.')}finally{setBusy(false)}
  }
  return <section className="panel judge-card"><div className="page-head"><h2>مراجعة رئيس الحكام</h2><button className="secondary" onClick={onClose}>إغلاق</button></div>{error&&<p className="error" role="alert">{error}</p>}{message&&<p role="status">{message}</p>}
- {ctx&&<><div className="notice"><strong>{labels[ctx.match.status]??ctx.match.status}</strong>{ctx.approval&&<span>اعتماد داخلي إصدار {ctx.approval.revision}</span>}{ctx.correction&&<span>تصحيح مفتوح — لا نشر</span>}</div>
+ {ctx&&<><PaperChiefPanel taskId={taskId} attemptId={ctx.attemptId}/><div className="notice"><strong>{labels[ctx.match.status]??ctx.match.status}</strong>{ctx.approval&&<span>اعتماد داخلي إصدار {ctx.approval.revision}</span>}{ctx.correction&&<span>تصحيح مفتوح — لا نشر</span>}</div>
  {ctx.match.missing.length>0&&<p>البطاقات الناقصة: {ctx.match.missing.join('، ')}</p>}
  {ctx.match.differences.length>0&&<ul>{ctx.match.differences.map(d=><li key={d}><bdi>{d}</bdi></li>)}</ul>}
  {ctx.evidence&&<details><summary>الوقائع المسجلة لكل بطاقة (قراءة فقط)</summary><pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}} dir="ltr">{JSON.stringify(ctx.evidence,null,2)}</pre></details>}

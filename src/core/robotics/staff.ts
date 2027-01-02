@@ -42,7 +42,7 @@ export async function assignRoundStaff(db:Database,p:Principal,input:StaffInput,
   const assertion=crypto.randomUUID();
   commands.push(stmt(`INSERT INTO write_guard(id,ok) SELECT ?,CASE WHEN EXISTS(SELECT 1 FROM user_account WHERE id=? AND state='ACTIVE') AND NOT EXISTS(SELECT 1 FROM (
   SELECT attempt_id,user_id,state FROM round_judge_assignment UNION ALL SELECT attempt_id,user_id,state FROM round_camera_assignment) x JOIN round_attempt o ON o.id=x.attempt_id JOIN round r ON r.id=o.round_id JOIN schedule_slot s ON s.id=r.schedule_slot_id
-  WHERE x.user_id=? AND x.state='ACTIVE' AND o.state<>'VOID' AND o.id<>? AND s.starts_at<? AND s.ends_at>?) THEN 1 ELSE 0 END`,assertion,person,person,a.id,a.ends_at,a.starts_at),stmt('DELETE FROM write_guard WHERE id=?',assertion));
+  WHERE x.user_id=? AND x.state='ACTIVE' AND o.state<>'VOID' AND o.id<>? AND s.starts_at<? AND s.ends_at>?) AND NOT EXISTS(SELECT 1 FROM volunteer_assignment va JOIN volunteer_shift vs ON vs.id=va.shift_id JOIN scoped_task vt ON vt.id=va.task_id WHERE va.user_id=? AND vt.state='ACTIVE' AND vs.starts_at<? AND vs.ends_at>?) THEN 1 ELSE 0 END`,assertion,person,person,a.id,a.ends_at,a.starts_at,person,a.ends_at,a.starts_at),stmt('DELETE FROM write_guard WHERE id=?',assertion));
  }
  for(const j of input.judges){
   const taskId=crypto.randomUUID();taskIds.push(taskId);

@@ -1,3 +1,4 @@
+import {skillsDesk,skillsAction} from './skills.ts';
 import {productCertificateDesk,productCertificateAction} from './certificates.ts';
 import {volunteerDesk,volunteerAction,productVolunteerTask,productVolunteerEvent} from './volunteers.ts';
 import {appealDesk,appealChoices,receiveProductAppeal,appealReviewInfo,decideProductAppeal} from './appeals.ts';
@@ -7,7 +8,7 @@ import {isPurpose,saveEvidence,listEvidence,readEvidence,evidenceLimit} from './
 import {rosterReviewDesk,actionRoster,confirmReceipt} from './registration-review.ts';
 import {deliveryDesk,deliveryTeams,deliveryAction} from './delivery.ts';
 import {productTasks} from './tasks.ts';
-import {resultsDesk,resultsAction,publicActiveResults,productSkills} from './results.ts';
+import {resultsDesk,resultsAction,publicActiveResults} from './results.ts';
 import {staffingDetails,prepareRoundStaff,drawForTask,assignProductStaff} from './staffing.ts';
 import {productTeamDetail} from './team-detail.ts';
 import {checkinTeams,checkinDetail,changeCheckin,changeOriginal,inspectionDetail,changeInspection} from './operations.ts';
@@ -22,7 +23,7 @@ import {permits} from '../access/policy.ts';
 import type {Principal} from '../auth/service.ts';
 type Scope={id:string;code:string;label:string};
 const roleNames:Record<string,string>={SYSTEM_ADMIN:'مسؤول النظام',SEASON_ADMIN:'مدير الموسم',REGISTRATION:'التسجيل',FINANCE:'الرسوم',SCHEDULER:'الجدولة',RECEPTION:'الاستقبال',DELIVERY:'التسليم',INSPECTOR:'الفحص',ROBOTICS_JUDGE:'حكم الروبوتيك',STATION:'المحطة',RESEARCH_JUDGE:'حكم البحث',SOCIAL_JUDGE:'حكم التواصل',COMPETITION_CHIEF:'رئيس الحكام',APPEALS_DESK:'الاعتراضات',PAPER_REVIEWER:'المراجعة الورقية',RESULTS:'النتائج',PUBLISHER:'النشر',VOLUNTEER:'متطوع',TEAM_REP:'ممثل الفريق'};
-export interface ProductRuntime{db:Database;authority:'LOCAL'|'CLOUD';syntheticOnly:true;registrationKeys?:ImportKeys}
+export interface ProductRuntime{db:Database;authority:'LOCAL'|'CLOUD';syntheticOnly:true;registrationKeys?:ImportKeys;hostedPreview?:boolean;allowAccountCreate?:boolean}
 export function productRoutes(auth:AuthOptions,r:ProductRuntime){
  if(!r.syntheticOnly)throw Error('PRODUCT_RUNTIME_NOT_ACCEPTED');
  const app=new Hono(),cookie=auth.secureCookies?'__Host-sncms_session':'sncms_dev_session';
@@ -40,7 +41,7 @@ export function productRoutes(auth:AuthOptions,r:ProductRuntime){
  async function principal(token:string|undefined){return token?(await auth.service.authenticate(token))!:null!}
  app.get('/context',async c=>{
   const p=await principal(getCookie(c,cookie));if(!p)return c.json({error:'UNAUTHENTICATED'},401);
-  try{const v=await context(p);return c.json({season:{title:v.season.title,id:v.season.id,epochId:v.season.epoch_id,timezone:v.season.timezone,authority:v.season.authority},categories:v.categories,assignableRoles:v.manager?assignableSeasonRoles.map(code=>({code,label:roleNames[code]})):[],roles:[...new Set(v.grants.map(g=>g.role_code))].map(code=>({code,label:roleNames[code]??code})),access:{teams:v.teamCategories.some(x=>x.read),schedule:v.teamCategories.some(x=>x.schedule),schedulePlanner:v.manager||await permits(r.db,p,'schedule.write',{seasonId:v.season.id}),personnel:v.manager||v.systemAdmin,archive:v.manager,accounts:v.manager||v.systemAdmin,appeals:v.manager||v.grants.some(g=>g.role_code==='APPEALS_DESK'),delivery:v.manager||v.grants.some(g=>g.role_code==='DELIVERY'),checkin:v.manager||v.grants.some(g=>g.role_code==='RECEPTION'),results:v.manager||v.grants.some(g=>['RESULTS','PUBLISHER'].includes(g.role_code)),skills:v.manager||v.grants.some(g=>['RESULTS','SCHEDULER'].includes(g.role_code))}})}catch{return c.json({error:'ACTIVE_SEASON_REQUIRED'},409)}
+  try{const v=await context(p);return c.json({season:{title:v.season.title,id:v.season.id,epochId:v.season.epoch_id,timezone:v.season.timezone,authority:v.season.authority,hostedPreview:!!r.hostedPreview},categories:v.categories,assignableRoles:v.manager?assignableSeasonRoles.map(code=>({code,label:roleNames[code]})):[],roles:[...new Set(v.grants.map(g=>g.role_code))].map(code=>({code,label:roleNames[code]??code})),access:{teams:v.teamCategories.some(x=>x.read),schedule:v.teamCategories.some(x=>x.schedule),schedulePlanner:v.manager||await permits(r.db,p,'schedule.write',{seasonId:v.season.id}),personnel:v.manager||v.systemAdmin,archive:v.manager,accounts:v.manager||v.systemAdmin,accountCreate:v.manager&&r.allowAccountCreate!==false,appeals:v.manager||v.grants.some(g=>g.role_code==='APPEALS_DESK'),delivery:v.manager||v.grants.some(g=>g.role_code==='DELIVERY'),checkin:v.manager||v.grants.some(g=>g.role_code==='RECEPTION'),results:v.manager||v.grants.some(g=>['RESULTS','PUBLISHER'].includes(g.role_code)),skills:v.manager||v.grants.some(g=>['RESULTS','SCHEDULER'].includes(g.role_code))}})}catch{return c.json({error:'ACTIVE_SEASON_REQUIRED'},409)}
  });
  app.get('/dashboard',async c=>{
   const p=await principal(getCookie(c,cookie));if(!p)return c.json({error:'UNAUTHENTICATED'},401);try{
@@ -112,7 +113,7 @@ export function productRoutes(auth:AuthOptions,r:ProductRuntime){
   return c.json({people:users.map(u=>({id:u.id,login:u.login,name:u.display_name,kind:u.kind,state:u.state,roles:roles.filter(g=>g.user_id===u.id).map(g=>({code:g.role_code,label:roleNames[g.role_code]??g.role_code,category:g.category_id?v.categories.find(c=>c.id===g.category_id)?.code:null,categoryId:g.category_id}))}))});
  });
  app.post('/accounts',async c=>{
-  const p=await principal(getCookie(c,cookie));if(!p)return c.json({error:'UNAUTHENTICATED'},401);
+  const p=await principal(getCookie(c,cookie));if(!p)return c.json({error:'UNAUTHENTICATED'},401);if(r.allowAccountCreate===false)return c.json({error:'PREVIEW_ACCOUNT_CREATION_OFFLINE_ONLY'},409);
   if(c.req.header('Origin')!==auth.origin)return c.json({error:'FORBIDDEN'},403);
   if(!c.req.header('Content-Type')?.startsWith('application/json'))return c.json({error:'INVALID_REQUEST'},400);
   try{const raw=await c.req.text();if(raw.length>2048)return c.json({error:'INVALID_REQUEST'},400);const b=JSON.parse(raw);
@@ -129,7 +130,8 @@ export function productRoutes(auth:AuthOptions,r:ProductRuntime){
   }catch(e){return c.json({error:e instanceof Error&&e.message==='NOT_FOUND'?'NOT_FOUND':'ROLE_REVIEW_REQUIRED'},e instanceof Error&&e.message==='NOT_FOUND'?404:409)}
  });
  app.get('/results/:code',async c=>{const p=await principal(getCookie(c,cookie));if(!p)return c.json({error:'UNAUTHENTICATED'},401);try{return c.json(await resultsDesk(r.db,p,c.req.param('code'),r.authority))}catch{return c.json({error:'REVIEW_REQUIRED'},409)}});
- app.get('/skills/:code',async c=>{const p=await principal(getCookie(c,cookie));if(!p)return c.json({error:'UNAUTHENTICATED'},401);try{return c.json(await productSkills(r.db,p,c.req.param('code'),r.authority))}catch{return c.json({error:'NOT_FOUND'},404)}});
+ app.post('/skills/:code/:action',async c=>{const p=await principal(getCookie(c,cookie));if(!p)return c.json({error:'NOT_FOUND'},404);if(c.req.header('Origin')!==auth.origin)return c.json({error:'FORBIDDEN'},403);if(!c.req.header('Content-Type')?.startsWith('application/json'))return c.json({error:'INVALID_REQUEST'},400);try{const raw=await c.req.text();if(raw.length>2000)throw Error('INVALID_REQUEST');return c.json(await skillsAction(r.db,p,c.req.param('code'),c.req.param('action'),JSON.parse(raw),r.authority),201)}catch(e){return c.json({error:e instanceof Error&&e.message==='NOT_FOUND'?'NOT_FOUND':'REVIEW_REQUIRED'},e instanceof Error&&e.message==='NOT_FOUND'?404:409)}});
+ app.get('/skills/:code',async c=>{const p=await principal(getCookie(c,cookie));if(!p)return c.json({error:'UNAUTHENTICATED'},401);try{return c.json(await skillsDesk(r.db,p,c.req.param('code'),r.authority))}catch{return c.json({error:'NOT_FOUND'},404)}});
  app.post('/results/:code/:action',async c=>{const p=await principal(getCookie(c,cookie));if(!p)return c.json({error:'UNAUTHENTICATED'},401);if(c.req.header('Origin')!==auth.origin)return c.json({error:'FORBIDDEN'},403);
   if(!c.req.header('Content-Type')?.startsWith('application/json'))return c.json({error:'INVALID_REQUEST'},400);
   try{const b=await c.req.json<Record<string,unknown>>();if(!b||Object.keys(b).length!==2||!Number.isSafeInteger(b.revision)||typeof b.privacyReviewed!=='boolean')return c.json({error:'INVALID_REQUEST'},400);
