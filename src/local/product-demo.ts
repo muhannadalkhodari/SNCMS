@@ -12,7 +12,7 @@ export async function seedProductDemo(db:Database,password:string,now=new Date()
  const logins=['manager','judge','judgeb','chief','reception','inspector','research','social','results','publisher','scheduler','delivery','appeals','camera','camerab'];
  const people:Record<string,string>={};
  for(const login of logins)people[login]=await provisionUser(db,'demo.'+login,password);
- const manager=people.manager!,chief=people.chief!,config=JSON.stringify({fieldLayoutId:layout.id,robotMaxDimensionMm:300}),digest=await sha256(config);
+ const manager=people.manager!,chief=people.chief!,config=JSON.stringify({fieldLayoutId:layout.id,robotMaxDimensionMm:300,submissionDeadlineBoundary:"INCLUSIVE",syntheticPolicyExercise:true}),digest=await sha256(config);
  const commands:Statement[]=[
   stmt("UPDATE season SET status='ACTIVE',title='تحدي سايبوتس الوطني 2027 · تجريبي',event_day1=?,event_day2=? WHERE id=?",day1,day2,season),
   stmt("UPDATE category SET max_roster=5,label=CASE code WHEN 'SCHOOL' THEN 'المدارس' ELSE 'الجامعات' END WHERE season_id=?",season),

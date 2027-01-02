@@ -1,0 +1,30 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';
+import {SqliteDatabase} from '../src/local/db/sqlite.ts';import {migrate} from '../src/core/db/migrations.ts';import {stmt,type Database} from '../src/core/db/port.ts';import {randomHex} from '../src/core/auth/crypto.ts';import {AuthService,provisionUser} from '../src/core/auth/service.ts';import {initializeDemo} from '../src/local/demo.ts';import {seasonSettings,seasonSettingsAction} from '../src/core/product/season-settings.ts';import {Miniflare} from 'miniflare';import {D1DatabaseAdapter,type D1Binding} from '../src/worker/db/d1.ts';
+async function scenario(db:Database){
+ const pw=randomHex(16),at=new Date().toISOString();await migrate(db);await initializeDemo(db,pw);
+ const manager=await provisionUser(db,'fixture.manager',pw),reviewer=await provisionUser(db,'fixture.reviewer',pw),outsider=await provisionUser(db,'fixture.outside',pw);
+ await db.batch([stmt("UPDATE season SET status='ACTIVE' WHERE id='demo-season'"),... [manager,reviewer].map((u,i)=>stmt('INSERT INTO role_assignment(id,user_id,role_code,season_id,state,created_at,created_by) VALUES(?,?,?,?,?,?,?)','g'+i,u,'SEASON_ADMIN','demo-season','ACTIVE',at,manager)),stmt('INSERT INTO rule_version(id,season_id,version,source_digest,config_json,approval_status,approved_by,approved_at,created_at) VALUES(?,?,?,?,?,?,?,?,?)','r','demo-season','v1','synthetic','{"robotMaxDimensionMm":300}','APPROVED',manager,at,at),stmt("INSERT INTO season_current_rule VALUES('demo-season','r')")]);
+ const service=new AuthService(db),login=async(n:string)=>{const x=await service.login('fixture.'+n,pw);if(x.kind!=='ok')throw Error();return x.principal};
+ const m=await login('manager'),c=await login('reviewer'),o=await login('outside'),get=()=>seasonSettings(db,m,'LOCAL'),s=(action:string,b:Record<string,unknown>)=>seasonSettingsAction(db,m,'LOCAL',action,b);
+ assert.equal((await get()).policy.boundary,null);assert.equal((await get()).canActivate,true);await assert.rejects(seasonSettings(db,o,'LOCAL'),/NOT_FOUND/);
+ await s('event-dates',{day1:'2027-03-25',day2:'2027-03-26',reference:'Synthetic decision',revision:(await get()).revision});
+ await s('milestone',{kind:'DAY1_START',wall:'2027-03-25T09:00',reference:'Synthetic decision',version:'v1'});
+ await assert.rejects(s('milestone',{kind:'DAY1_END',wall:'2027-03-25T08:00',reference:'Synthetic decision',version:'v1'}),/MILESTONE_ORDER/);
+ await s('milestone',{kind:'DAY1_END',wall:'2027-03-25T17:00',reference:'Synthetic decision',version:'v1'});
+ await assert.rejects(s('milestone',{kind:'DAY1_END',wall:'2027-03-25T18:00',reference:'Synthetic decision',version:'v1'}),/VERSION_REQUIRED/);
+ assert.equal((await get()).dates.find(d=>d.kind==='DAY1_START')?.atUtc,'2027-03-25T06:00:00.000Z');
+ await assert.rejects(db.batch([stmt("UPDATE milestone SET at_utc='2027-03-25T03:00:00.000Z' WHERE kind='DAY1_START'")]),/IMMUTABLE/);
+ await assert.rejects(s('propose',{version:'v1',reference:'Synthetic decision',research:{method:'MEAN',quantum:'0'}}),/INVALID_QUANTUM/);
+ const proposal={version:'v1',reference:'Synthetic decision',boundary:'INCLUSIVE',research:{method:'MEDIAN',quantum:'0.5'},lateDays:{method:'CEIL_24H',missing:'REVIEW_REQUIRED'}};
+ await s('propose',proposal);const draft=(await get()).drafts[0]!;assert.equal(draft.canApprove,false);assert.equal((await get()).policy.boundary,null);
+ await assert.rejects(s('approve',{id:draft.id,version:'v1'}),/INDEPENDENT/);
+ await seasonSettingsAction(db,c,'LOCAL','approve',{id:draft.id,version:'v1'});
+ const v=await get();assert.equal(v.policy.boundary,'INCLUSIVE');assert.equal((v.policy.research as {method:string}).method,'MEDIAN');assert.equal(v.dates.find(d=>d.kind==='DAY1_START')?.reference,'Synthetic decision');assert.notEqual(v.version,'v1');
+ assert.equal((await db.query(stmt("SELECT config_json FROM rule_version WHERE id='r'")))[0]?.config_json,'{"robotMaxDimensionMm":300}');
+ const rule=(await db.query<{rule_version_id:string}>(stmt("SELECT rule_version_id FROM season_current_rule WHERE season_id='demo-season'")))[0]!.rule_version_id;
+ await db.batch([stmt('INSERT INTO schedule_proposal VALUES(?,?,?,?,?,?,?)','schedule','demo-season',rule,'synthetic','synthetic','DRAFT',at)]);
+ assert.equal((await get()).canActivate,false);await assert.rejects(s('propose',{...proposal,version:v.version,boundary:'EXCLUSIVE'}),/IMPACT_REVIEW/);
+ assert.equal((await db.query(stmt('SELECT * FROM product_event_date_decision'))).length,1);
+}
+test('SQLite season dates, explicit policy proposal and independent cutover before bound activity',async()=>{const db=new SqliteDatabase(':memory:');try{await scenario(db)}finally{db.close()}});
+test('D1 season settings enforce immutable dates and safe rule version cutover',async()=>{const mf=new Miniflare({host:'127.0.0.1',port:0,cf:false,enableDevRegistry:false,telemetry:{enabled:false},workers:[{config:{name:'season-settings-test',compatibilityDate:'2026-12-01',manifest:{mainModule:'worker.mjs',modules:{'worker.mjs':{type:'esm',contents:'export default {fetch(){return new Response("ok")}}'}}},env:{DB:{type:'d1',id:'00000000-0000-0000-0000-000000000000'}}}}]});try{await scenario(new D1DatabaseAdapter(await mf.getD1Database('DB') as unknown as D1Binding))}finally{await mf.dispose()}});

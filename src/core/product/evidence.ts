@@ -47,7 +47,19 @@ export async function listEvidence(db:Database,p:Principal,teamId:string,purpose
 export async function readEvidence(db:Database,keys:ImportKeys,p:Principal,id:string){
  const season=await activeSeason(db),f=(await db.query<{team_id:string;purpose:Purpose;encrypted_pdf:string;checksum:string;byte_size:number;category_id:string}>(stmt("SELECT p.team_id,p.purpose,p.encrypted_pdf,f.checksum,f.byte_size,t.category_id FROM private_product_evidence p JOIN file_ref f ON f.id=p.file_id JOIN team t ON t.id=p.team_id WHERE p.file_id=? AND p.season_id=? AND f.classification='PRIVATE'",id,season.id)))[0];
  if(!f||!isPurpose(f.purpose)||!(await Promise.all(caps[f.purpose].read.map(c=>permits(db,p,c,{seasonId:season.id,categoryId:f.category_id})))).some(Boolean))throw Error('NOT_FOUND');
- const raw=await decryptPayload(keys,[season.id,f.team_id,id,f.purpose].join(':'),f.encrypted_pdf);
+ return decodeEvidence(keys,season.id,id,f);
+}
+async function decodeEvidence(keys:ImportKeys,seasonId:string,id:string,f:{team_id:string;purpose:Purpose;encrypted_pdf:string;byte_size:number;checksum:string}){
+ const raw=await decryptPayload(keys,[seasonId,f.team_id,id,f.purpose].join(':'),f.encrypted_pdf);
  if(typeof raw!=='string'||raw.length!==2*f.byte_size||!/^[0-9a-f]+$/.test(raw))throw Error('EVIDENCE_CORRUPT');
  const bytes=Uint8Array.from(raw.match(/../g)!,x=>parseInt(x,16));if(await sha(bytes)!==f.checksum)throw Error('EVIDENCE_CORRUPT');return bytes;
+}
+
+export async function readEvaluationEvidence(db:Database,keys:ImportKeys,p:Principal,taskId:string,authority:'LOCAL'|'CLOUD'){
+ const {evaluationFileScope}=await import('../evaluation/cards.ts');
+ const scope=await evaluationFileScope(db,p,taskId,authority),season=await activeSeason(db);
+ if(season.id!==scope.seasonId||season.authority!==authority)throw Error('NOT_FOUND');
+ const f=(await db.query<{team_id:string;purpose:Purpose;encrypted_pdf:string;checksum:string;byte_size:number}>(stmt("SELECT p.team_id,p.purpose,p.encrypted_pdf,f.checksum,f.byte_size FROM private_product_evidence p JOIN file_ref f ON f.id=p.file_id AND f.season_id=p.season_id WHERE p.file_id=? AND p.team_id=? AND p.season_id=? AND p.purpose='DELIVERY' AND f.mime='application/pdf' AND f.classification='PRIVATE'",scope.fileId,scope.teamId,scope.seasonId)))[0];
+ if(!f)throw Error('NOT_FOUND');
+ return decodeEvidence(keys,scope.seasonId,scope.fileId,f);
 }

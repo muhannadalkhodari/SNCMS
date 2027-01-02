@@ -5,7 +5,7 @@ import {stageSyntheticPublication,readPublicResult,readArena} from '../results/p
 import {stageResults,approveResults,closeResults} from '../results/snapshot.ts';
 import {recordConduct,readConduct} from './conduct.ts';
 import {receiveAppeal,decideAppeal,stageRoundAnnouncement} from './appeals.ts';import {stageResearchPartial,stageSocialCount} from './phases.ts';
-import {Hono} from 'hono';import {getCookie} from 'hono/cookie';import type {AuthOptions} from '../auth/http.ts';import type {Database} from '../db/port.ts';import {readEvaluationCard,writeEvaluationCard,readEvaluationReview,approveEvaluation} from './cards.ts';
+import {Hono} from 'hono';import {getCookie} from 'hono/cookie';import type {AuthOptions} from '../auth/http.ts';import type {Database} from '../db/port.ts';import {readEvaluationCard,writeEvaluationCard,readEvaluationReview,approveEvaluation,returnStaleEvaluation} from './cards.ts';
 export interface EvaluationRuntime {db:Database;authority:'LOCAL'|'CLOUD';syntheticOnly:true}
 export function evaluationRoutes(options:AuthOptions,runtime:EvaluationRuntime){
  if(!runtime.syntheticOnly)throw Error('EVALUATION_RUNTIME_NOT_ACCEPTED');
@@ -19,6 +19,7 @@ export function evaluationRoutes(options:AuthOptions,runtime:EvaluationRuntime){
  let b:unknown;try{b=JSON.parse(raw)}catch{return c.json({error:'INVALID_REQUEST'},400)}if(!b||typeof b!=='object'||Array.isArray(b))return c.json({error:'INVALID_REQUEST'},400);
  const v=b as Record<string,unknown>,task=c.req.param('taskId'),action=c.req.param('action');
  try{
+ if(action==='return-stale'&&Object.keys(v).length===0)return c.json(await returnStaleEvaluation(runtime.db,p,task,runtime.authority),201);
  if(action==='submit'&&Object.keys(v).length===5&&Number.isSafeInteger(v.expectedRevision)&&typeof v.epochId==='string'&&typeof v.ruleVersionId==='string'&&typeof v.commandUuid==='string')return c.json(await writeEvaluationCard(runtime.db,p,task,{expectedRevision:v.expectedRevision as number,epochId:v.epochId,ruleVersionId:v.ruleVersionId,commandUuid:v.commandUuid,value:v.value},runtime.authority));
  if(action==='review'&&Object.keys(v).length<=1&&(v.committeeValue===undefined||typeof v.committeeValue==='string'))return c.json(await readEvaluationReview(runtime.db,p,task,runtime.authority,v.committeeValue as string|undefined));
  if(action==='approve'&&Object.keys(v).length<=3&&typeof v.inputDigest==='string'&&typeof v.reasonCode==='string'&&(v.committeeValue===undefined||typeof v.committeeValue==='string'))return c.json(await approveEvaluation(runtime.db,p,task,{inputDigest:v.inputDigest,reasonCode:v.reasonCode,...(v.committeeValue!==undefined?{committeeValue:v.committeeValue as string}:{})},runtime.authority),201);

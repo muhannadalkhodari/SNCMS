@@ -1,3 +1,4 @@
+import {selectedMaterial} from './material.ts';
 import {stmt,type Database} from '../db/port.ts';
 import type {Principal} from '../auth/service.ts';
 import {permits} from '../access/policy.ts';
@@ -19,7 +20,8 @@ export async function phaseMilestone(db:Database,s:PhaseScope,kind:string){
 }
 export async function researchPartialProjection(db:Database,s:PhaseScope){
  const teams=await db.query<{id:string;team_code:string;team_name:string}>(stmt("SELECT id,team_code,COALESCE(final_name,initial_name) team_name FROM team WHERE season_id=? AND category_id=? AND registration_status='ACCEPTED' ORDER BY team_code,id",s.seasonId,s.categoryId));
- const marks=await db.query<{team_id:string;component:'REPORT'|'PRESENTATION';id:string;score_n:string;score_d:string}>(stmt(`SELECT e.team_id,e.component,e.id,e.score_n,e.score_d FROM evaluation_approval e WHERE e.season_id=? AND e.category_id=? AND e.department='RESEARCH' AND e.component IN('REPORT','PRESENTATION') AND e.rule_version_id=? AND NOT EXISTS(SELECT 1 FROM evaluation_correction_request c WHERE c.prior_approval_id=e.id AND c.closed_at IS NULL) AND revision=(SELECT MAX(x.revision) FROM evaluation_approval x WHERE x.team_id=e.team_id AND x.department=e.department AND x.component=e.component AND x.rule_version_id=e.rule_version_id)`,s.seasonId,s.categoryId,s.ruleVersionId));
+ const allMarks=await db.query<{team_id:string;component:'REPORT'|'PRESENTATION';id:string;score_n:string;score_d:string;submission_rev_id:string|null}>(stmt(`SELECT e.team_id,e.component,e.id,e.score_n,e.score_d,e.submission_rev_id FROM evaluation_approval e WHERE e.season_id=? AND e.category_id=? AND e.department='RESEARCH' AND e.component IN('REPORT','PRESENTATION') AND e.rule_version_id=? AND NOT EXISTS(SELECT 1 FROM evaluation_correction_request c WHERE c.prior_approval_id=e.id AND c.closed_at IS NULL) AND revision=(SELECT MAX(x.revision) FROM evaluation_approval x WHERE x.team_id=e.team_id AND x.department=e.department AND x.component=e.component AND x.rule_version_id=e.rule_version_id)`,s.seasonId,s.categoryId,s.ruleVersionId));
+ const marks:typeof allMarks=[];for(const m of allMarks){if(!m.submission_rev_id){marks.push(m);continue}const material=await selectedMaterial(db,s.seasonId,m.team_id,s.ruleVersionId,m.component);if(material.state==='AVAILABLE'&&material.row?.id===m.submission_rev_id)marks.push(m)}
  const projection=teams.map(t=>{
   const mark=(component:'REPORT'|'PRESENTATION')=>{const m=marks.find(x=>x.team_id===t.id&&x.component===component);return m?display(fromExact({numerator:m.score_n,denominator:m.score_d})):null};
   // Null denotes unresolved/missing, never a zero; only allowed competition labels and marks.

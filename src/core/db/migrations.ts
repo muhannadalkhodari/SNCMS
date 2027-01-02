@@ -888,6 +888,29 @@ export const migrations: readonly Migration[] = [{
  `CREATE TRIGGER tie_break_not_counted_update BEFORE UPDATE ON round_slot WHEN NEW.count_in_ranking<>0 AND EXISTS(SELECT 1 FROM round WHERE id=NEW.round_id AND kind='TIE_BREAK') BEGIN SELECT RAISE(ABORT,'TIE_BREAK_NOT_GENERAL'); END`
  ],
  down:['DROP TRIGGER tie_break_not_counted_update','DROP TRIGGER tie_break_not_counted','DROP TABLE tie_break_draw','DROP TABLE tie_break_entry','DROP TABLE tie_break_batch']
+},{
+ version:43,name:'product-season-configuration-decisions',
+ up:[
+ `CREATE TABLE product_milestone_decision (
+  milestone_id TEXT PRIMARY KEY REFERENCES milestone(id), actor_id TEXT NOT NULL REFERENCES user_account(id),
+  decision_ref TEXT NOT NULL, created_at TEXT NOT NULL
+ ) STRICT`,
+ `CREATE TABLE product_event_date_decision (
+  id TEXT PRIMARY KEY, season_id TEXT NOT NULL REFERENCES season(id), revision INTEGER NOT NULL,
+  day1 TEXT NOT NULL, day2 TEXT NOT NULL, actor_id TEXT NOT NULL REFERENCES user_account(id),
+  decision_ref TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(season_id,revision)
+ ) STRICT`,
+ `CREATE TABLE product_rule_proposal (
+  rule_id TEXT PRIMARY KEY REFERENCES rule_version(id), season_id TEXT NOT NULL REFERENCES season(id),
+  base_rule_id TEXT NOT NULL REFERENCES rule_version(id), proposer_id TEXT NOT NULL REFERENCES user_account(id),
+  decision_ref TEXT NOT NULL, created_at TEXT NOT NULL
+ ) STRICT`,
+ `CREATE TRIGGER product_milestone_immutable BEFORE UPDATE ON milestone WHEN EXISTS(SELECT 1 FROM product_milestone_decision d WHERE d.milestone_id=OLD.id) BEGIN SELECT RAISE(ABORT,'MILESTONE_IMMUTABLE'); END`,
+ `CREATE TRIGGER product_milestone_no_delete BEFORE DELETE ON milestone WHEN EXISTS(SELECT 1 FROM product_milestone_decision d WHERE d.milestone_id=OLD.id) BEGIN SELECT RAISE(ABORT,'MILESTONE_IMMUTABLE'); END`,
+ `CREATE TRIGGER product_milestone_decision_immutable BEFORE UPDATE ON product_milestone_decision BEGIN SELECT RAISE(ABORT,'DECISION_IMMUTABLE'); END`,
+ `CREATE TRIGGER product_rule_proposal_immutable BEFORE UPDATE ON product_rule_proposal BEGIN SELECT RAISE(ABORT,'DECISION_IMMUTABLE'); END`
+ ],
+ down:['DROP TABLE product_event_date_decision','DROP TRIGGER product_rule_proposal_immutable','DROP TRIGGER product_milestone_decision_immutable','DROP TRIGGER product_milestone_no_delete','DROP TRIGGER product_milestone_immutable','DROP TABLE product_rule_proposal','DROP TABLE product_milestone_decision']
 }];
 const ledger = `CREATE TABLE IF NOT EXISTS schema_migration (
   version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL

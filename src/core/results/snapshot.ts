@@ -25,7 +25,8 @@ async function scope(db:Database,s:Scope,authority:Authority){
 }
 const auditCount=async(db:Database,s:Scope)=>(await db.query<{n:number}>(stmt('SELECT COUNT(*) n FROM audit_event WHERE season_id=?',s.seasonId)))[0]!.n;
 async function timely(db:Database,s:Scope,teamId:string,kind:string,revisionId?:string|null){
- return (await db.query<{id:string;verification_id:string}>(stmt(`SELECT r.id,v.id verification_id FROM submission sub JOIN submission_rev r ON r.submission_id=sub.id JOIN submission_verification v ON v.submission_rev_id=r.id AND v.revision=(SELECT MAX(x.revision) FROM submission_verification x WHERE x.submission_rev_id=r.id) WHERE sub.team_id=? AND sub.season_id=? AND sub.kind=? AND r.rule_version_id=? AND v.accessibility='VALID' AND v.deadline_status='ON_TIME' AND r.time_provenance<>'UNVERIFIED' AND (? IS NULL OR r.id=?) ORDER BY r.number DESC LIMIT 1`,teamId,s.seasonId,kind,s.ruleVersionId,revisionId??null,revisionId??null)))[0]??null;
+ const row=(await db.query<{id:string;verification_id:string}>(stmt(`SELECT r.id,v.id verification_id FROM submission sub JOIN submission_rev r ON r.submission_id=sub.id JOIN submission_verification v ON v.submission_rev_id=r.id AND v.revision=(SELECT MAX(x.revision) FROM submission_verification x WHERE x.submission_rev_id=r.id) WHERE sub.team_id=? AND sub.season_id=? AND sub.kind=? AND r.rule_version_id=? AND v.accessibility='VALID' AND v.deadline_status='ON_TIME' AND r.time_provenance<>'UNVERIFIED' ORDER BY r.source_at DESC,r.number DESC LIMIT 1`,teamId,s.seasonId,kind,s.ruleVersionId)))[0]??null;
+ return revisionId&&row?.id!==revisionId?null:row;
 }
 export async function collectResults(db:Database,s:Scope,authority:Authority,now=new Date()){
  const before=await auditCount(db,s),c=await scope(db,s,authority),config=JSON.parse(c.config_json) as Config;
