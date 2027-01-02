@@ -2,6 +2,7 @@ import {stmt,type Database,type Statement} from '../db/port.ts';
 import type {Principal} from '../auth/service.ts';
 import {auditInsert} from '../access/audit.ts';
 import {authorizeReconciliation,deriveMatch} from './reconciliation.ts';
+import {stageRoundAnnouncement} from '../evaluation/appeals.ts';
 type Approval={id:string;revision:number;match_id:string;input_digest:string};
 type Correction={id:string;prior_approval_id:string|null;state:string};
 const reason=(x:string)=>{if(typeof x!=='string'||!/^[A-Z0-9_]{3,64}$/.test(x))throw Error('REASON_REQUIRED');return x};
@@ -11,7 +12,7 @@ function chiefGuard(a:{id:string;epoch_id:string;season_id:string;category_id:st
  const id=crypto.randomUUID();
  return {begin:stmt(`INSERT INTO write_guard(id,ok) SELECT ?,CASE WHEN EXISTS(SELECT 1 FROM round_attempt a JOIN round_task_link l ON l.round_id=a.round_id AND l.season_id=a.season_id AND l.category_id=a.category_id JOIN scoped_task t ON t.id=l.task_id AND t.state='ACTIVE' JOIN role_assignment r ON r.task_id=t.id AND r.category_id=a.category_id AND r.season_id=a.season_id AND r.user_id=? JOIN session s ON s.id=? AND s.user_id=r.user_id JOIN user_account u ON u.id=r.user_id JOIN authority_epoch e ON e.id=a.epoch_id AND e.season_id=a.season_id
  WHERE a.id=? AND a.state='ENDED' AND e.state='ACTIVE' AND e.authority=? AND t.id=? AND r.role_code='COMPETITION_CHIEF' AND r.state='ACTIVE' AND (r.valid_until IS NULL OR r.valid_until>?) AND s.revoked_at IS NULL AND s.expires_at>? AND u.state='ACTIVE'
- AND COALESCE((SELECT MAX(revision) FROM round_approval WHERE attempt_id=a.id),0)=? AND COALESCE((SELECT id FROM round_correction_request WHERE attempt_id=a.id AND state='OPEN'),'')=?
+ AND EXISTS(SELECT 1 FROM season_current_rule cr WHERE cr.season_id=a.season_id AND cr.rule_version_id=a.rule_version_id) AND COALESCE((SELECT MAX(revision) FROM round_approval WHERE attempt_id=a.id),0)=? AND COALESCE((SELECT id FROM round_correction_request WHERE attempt_id=a.id AND state='OPEN'),'')=?
  ) THEN 1 ELSE 0 END`,id,p.userId,p.sessionId,a.id,authority,taskId,at,at,expectedApproval,correctionId??''),end:stmt('DELETE FROM write_guard WHERE id=?',id)};
 }
 export async function chiefRoundContext(db:Database,p:Principal,taskId:string,authority:'LOCAL'|'CLOUD'){
@@ -19,7 +20,11 @@ export async function chiefRoundContext(db:Database,p:Principal,taskId:string,au
  if(!l)throw Error('NOT_FOUND');const {a}=await authorizeReconciliation(db,p,taskId,l.id,authority,true);
  const {result:match,heads}=await deriveMatch(db,a); const evidence=match.missing.length===0?heads.map(h=>({role:h.role,revisionId:h.card_rev_id,shared:JSON.parse(h.shared_json!),teams:JSON.parse(h.team_json!)})):null;
  const approval=await currentApproval(db,a.id),correction=await openCorrection(db,a.id);
- return {taskId,attemptId:a.id,epochId:a.epoch_id,attemptState:a.state,match,approval,correction,evidence};
+ const announcement=approval?(await db.query<{announced_at:string;appeal_until:string}>(stmt('SELECT announced_at,appeal_until FROM round_announcement WHERE approval_id=?',approval.id)))[0]??null:null;
+ const teams=await db.query(stmt('SELECT rs.slot,t.team_code,coalesce(t.final_name,t.initial_name) team_name FROM round_slot rs JOIN team t ON t.id=rs.team_id WHERE rs.round_id=? ORDER BY rs.slot',a.round_id)),
+ draw=await db.query(stmt('SELECT p.piece_code pieceCode,p.kind,f.code positionCode FROM draw_piece p JOIN field_position f ON f.id=p.position_id WHERE p.draw_id=? ORDER BY p.piece_code',a.draw_id));
+ const attempt=(await db.query<{attempt_no:number}>(stmt('SELECT attempt_no FROM round_attempt WHERE id=?',a.id)))[0]!;
+ return {taskId,attemptId:a.id,roundId:a.round_id,attemptNo:attempt.attempt_no,epochId:a.epoch_id,attemptState:a.state,match,approval,correction,announcement,evidence,teams,draw,canRetry:!approval};
 }
 export async function requestCorrection(db:Database,p:Principal,taskId:string,attemptId:string,input:{reasonCode:string;decisionRef:string;reviewedOutsideSystem:boolean;expectedApprovalRevision:number},authority:'LOCAL'|'CLOUD',now=new Date()){
  const {a}=await authorizeReconciliation(db,p,taskId,attemptId,authority,true);if(a.state!=='ENDED'||input.reviewedOutsideSystem!==true)throw Error('OUTSIDE_REVIEW_REQUIRED');
@@ -54,6 +59,9 @@ export async function approveRound(db:Database,p:Principal,taskId:string,attempt
  commands.push(await auditInsert({seasonId:a.season_id,epochId:a.epoch_id,actorId:p.userId,action:'ROUND_SCORE_APPROVED',targetKind:'ROUND_ATTEMPT',targetId:a.id,priorRevision:input.expectedApprovalRevision,newRevision:rev,reasonCode:input.reasonCode,at}),g.end);
  await db.batch(commands);
  return {approvalId:id,revision:rev,status:'APPROVED',scoreCount:result.breakdown.length};
+}
+export async function announceApprovedRound(db:Database,p:Principal,taskId:string,attemptId:string,revision:number,authority:'LOCAL'|'CLOUD',now=new Date()){
+ return stageRoundAnnouncement(db,p,taskId,attemptId,authority,now,revision);
 }
 /** Effective private approval is hidden while a correction remains open or attempt void. Publication is separate. */
 export async function readEffectiveRoundScore(db:Database,attemptId:string){

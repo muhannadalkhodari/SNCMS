@@ -1,3 +1,4 @@
+import {regularRankingInputs,resolveTieBreaks} from './tie-breaks.ts';
 import {roundPrerequisites} from '../operations/inspection.ts';
 import {sha256} from '../auth/crypto.ts';
 import {stmt,type Database} from '../db/port.ts';
@@ -45,6 +46,12 @@ export async function transitionRound(db:Database,p:Principal,taskId:string,atte
   readinessCount=(await db.query<{n:number}>(stmt('SELECT COUNT(*) n FROM audit_event WHERE season_id=?',a.season_id)))[0]!.n;
   const digest=await sha256(meta.config_json),teams=await db.query<{team_id:string}>(stmt('SELECT team_id FROM round_slot WHERE round_id=? AND season_id=?',a.round_id,a.season_id));
   if(!teams.length||!(await Promise.all(teams.map(t=>roundPrerequisites(db,t.team_id,day,digest)))).every(t=>t.eligible))throw Error('ROUND_PREREQUISITES');
+ }
+ if(start&&a.kind==='TIE_BREAK'){
+  const meta=(await db.query<{id:string;code:'SCHOOL'|'UNI'}>(stmt("SELECT b.id,c.code FROM tie_break_entry en JOIN tie_break_batch b ON b.id=en.batch_id JOIN category c ON c.id=b.category_id JOIN tie_break_draw t ON t.batch_id=b.id JOIN round_attempt x ON x.round_id=en.round_id JOIN draw d ON d.id=x.draw_id AND d.positions_digest=t.positions_digest WHERE en.round_id=? AND x.id=?",a.round_id,a.id)))[0];
+  if(!meta)throw Error('TIE_BREAK_GROUP_REQUIRED');
+  readinessCount??=(await db.query<{n:number}>(stmt('SELECT COUNT(*) n FROM audit_event WHERE season_id=?',a.season_id)))[0]!.n;
+  const s={seasonId:a.season_id,categoryId:a.category_id,ruleVersionId:a.rule_version_id,epochId:a.epoch_id},resolved=await resolveTieBreaks(db,s,meta.code,await regularRankingInputs(db,s));if(!resolved.candidates.some(x=>x.batchId===meta.id&&x.state==='IN_PROGRESS'))throw Error('ROUND_PREREQUISITES');
  }
  // Each arena must finish the prior review/result display first. Other arenas remain independent.
  const arenaIdle=`NOT EXISTS(SELECT 1 FROM round other JOIN schedule_slot os ON os.id=other.schedule_slot_id JOIN round_attempt oa ON oa.round_id=other.id AND oa.state<>'VOID'

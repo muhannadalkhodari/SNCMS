@@ -17,7 +17,7 @@ test('two phones independently submit, conflict, outside review, correction and 
  const c=await open('demo.chief','demo-chief-task',390);
  await c.waitForFunction(()=>document.querySelector('.judge-card')?.textContent?.includes('تعارض في المشترك'));
  const blocked=await c.evaluate(()=>[...document.querySelectorAll<HTMLButtonElement>('.judge-card button')].find(x=>x.textContent?.includes('اعتماد النتيجة'))?.disabled);assert.equal(blocked,true);
- await c.type('.judge-card fieldset input[dir=ltr]','DEMO-VIDEO-REVIEW');await c.click('.judge-card fieldset input[type=checkbox]');await c.click('.judge-card fieldset button');await c.waitForFunction(()=>document.querySelector('.judge-card')?.textContent?.includes('تصحيح مفتوح'));
+ await c.type('.chief-correction input[dir=ltr]','DEMO-VIDEO-REVIEW');await c.click('.chief-correction input[type=checkbox]');await c.click('.chief-correction button');await c.waitForFunction(()=>document.querySelector('.judge-card')?.textContent?.includes('تصحيح مفتوح'));
  await b.evaluate(()=>{const field=[...document.querySelectorAll('.judge-card fieldset')].find(x=>x.querySelector('legend')?.textContent?.includes('الحيوانات عند'))!;field.querySelector<HTMLButtonElement>('.judge-row button')?.click()});
  await b.click('.submit-card');await b.waitForFunction(()=>document.querySelector('.judge-match')?.textContent?.includes('تطابقت الوقائع'));
  await c.evaluate(()=>[...document.querySelectorAll<HTMLButtonElement>('.judge-card button')].find(x=>x.textContent?.includes('تحديث المطابقة'))?.click());
@@ -25,5 +25,8 @@ test('two phones independently submit, conflict, outside review, correction and 
  await c.evaluate(()=>[...document.querySelectorAll<HTMLButtonElement>('.judge-card button')].find(x=>x.textContent?.includes('اعتماد النتيجة'))?.click());
  await c.waitForFunction(()=>document.querySelector('.judge-card')?.textContent?.includes('تم الاعتماد الداخلي'));
  assert.deepEqual((await readEffectiveRoundScore(db,f.draw.attemptId))?.map(x=>x.score),[0,0]);
+ assert.equal(await c.$('pre'),null);
+ await c.evaluate(()=>[...document.querySelectorAll<HTMLButtonElement>('.judge-card button')].find(x=>x.textContent==='إعلان النتيجة المعتمدة')?.click());
+ await c.waitForFunction(()=>document.querySelector('.judge-card')?.textContent?.includes('تم إعلان النتيجة المعتمدة للحلبة'));
  }finally{await browser?.close();await vite.close();api.close();db.close()}
 });

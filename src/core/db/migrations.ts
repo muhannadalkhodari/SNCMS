@@ -848,6 +848,46 @@ export const migrations: readonly Migration[] = [{
  `CREATE TRIGGER product_skills_reservation_immutable BEFORE UPDATE ON product_skills_reservation BEGIN SELECT RAISE(ABORT,'IMMUTABLE_SKILLS_RESERVATION'); END`
  ],
  down:['DROP TABLE product_skills_reservation']
+},{
+ version:41,name:'product-withdrawals-and-support',
+ up:[
+ `CREATE TABLE team_withdrawal (
+   id TEXT PRIMARY KEY, season_id TEXT NOT NULL REFERENCES season(id), category_id TEXT NOT NULL REFERENCES category(id),
+   team_id TEXT NOT NULL UNIQUE REFERENCES team(id), file_id TEXT NOT NULL REFERENCES private_product_evidence(file_id),
+   previous_revision INTEGER NOT NULL, actor_id TEXT NOT NULL REFERENCES user_account(id), created_at TEXT NOT NULL
+ ) STRICT`,
+ `CREATE TABLE support_reservation (
+   proposal_id TEXT PRIMARY KEY REFERENCES schedule_proposal(id), season_id TEXT NOT NULL REFERENCES season(id), category_id TEXT NOT NULL REFERENCES category(id),
+   round_id TEXT NOT NULL UNIQUE REFERENCES round(id), needing_id TEXT NOT NULL REFERENCES team(id), helper_id TEXT NOT NULL REFERENCES team(id),
+   rest_ms INTEGER NOT NULL CHECK(rest_ms>=0), actor_id TEXT NOT NULL REFERENCES user_account(id), created_at TEXT NOT NULL
+ ) STRICT`,
+ `CREATE TRIGGER team_withdrawal_immutable BEFORE UPDATE ON team_withdrawal BEGIN SELECT RAISE(ABORT,'WITHDRAWAL_IMMUTABLE'); END`,
+ `CREATE TRIGGER support_reservation_immutable BEFORE UPDATE ON support_reservation BEGIN SELECT RAISE(ABORT,'SUPPORT_IMMUTABLE'); END`
+ ],
+ down:['DROP TABLE support_reservation','DROP TABLE team_withdrawal']
+},{
+ version:42,name:'product-solo-shared-draw-tie-breaks',
+ up:[
+ `CREATE TABLE tie_break_batch (
+   id TEXT PRIMARY KEY, proposal_id TEXT NOT NULL UNIQUE REFERENCES schedule_proposal(id), season_id TEXT NOT NULL REFERENCES season(id),
+   category_id TEXT NOT NULL REFERENCES category(id), rule_version_id TEXT NOT NULL REFERENCES rule_version(id), group_key TEXT NOT NULL,
+   parent_id TEXT REFERENCES tie_break_batch(id), rest_ms INTEGER NOT NULL CHECK(rest_ms>=0), actor_id TEXT NOT NULL REFERENCES user_account(id), created_at TEXT NOT NULL
+ ) STRICT`,
+ `CREATE TABLE tie_break_entry (
+   batch_id TEXT NOT NULL REFERENCES tie_break_batch(id), round_id TEXT NOT NULL UNIQUE REFERENCES round(id),
+   team_id TEXT NOT NULL REFERENCES team(id), PRIMARY KEY(batch_id,team_id)
+ ) STRICT`,
+ `CREATE TABLE tie_break_draw (
+   batch_id TEXT PRIMARY KEY REFERENCES tie_break_batch(id), layout_id TEXT NOT NULL REFERENCES field_layout(id),
+   positions_digest TEXT NOT NULL, pieces_json TEXT NOT NULL CHECK(json_valid(pieces_json)),created_at TEXT NOT NULL
+ ) STRICT`,
+ `CREATE TRIGGER tie_break_batch_immutable BEFORE UPDATE ON tie_break_batch BEGIN SELECT RAISE(ABORT,'TIE_BREAK_IMMUTABLE'); END`,
+ `CREATE TRIGGER tie_break_entry_immutable BEFORE UPDATE ON tie_break_entry BEGIN SELECT RAISE(ABORT,'TIE_BREAK_IMMUTABLE'); END`,
+ `CREATE TRIGGER tie_break_draw_immutable BEFORE UPDATE ON tie_break_draw BEGIN SELECT RAISE(ABORT,'TIE_BREAK_IMMUTABLE'); END`,
+ `CREATE TRIGGER tie_break_not_counted BEFORE INSERT ON round_slot WHEN NEW.count_in_ranking<>0 AND EXISTS(SELECT 1 FROM round WHERE id=NEW.round_id AND kind='TIE_BREAK') BEGIN SELECT RAISE(ABORT,'TIE_BREAK_NOT_GENERAL'); END`,
+ `CREATE TRIGGER tie_break_not_counted_update BEFORE UPDATE ON round_slot WHEN NEW.count_in_ranking<>0 AND EXISTS(SELECT 1 FROM round WHERE id=NEW.round_id AND kind='TIE_BREAK') BEGIN SELECT RAISE(ABORT,'TIE_BREAK_NOT_GENERAL'); END`
+ ],
+ down:['DROP TRIGGER tie_break_not_counted_update','DROP TRIGGER tie_break_not_counted','DROP TABLE tie_break_draw','DROP TABLE tie_break_entry','DROP TABLE tie_break_batch']
 }];
 const ledger = `CREATE TABLE IF NOT EXISTS schema_migration (
   version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL

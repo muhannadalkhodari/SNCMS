@@ -51,7 +51,7 @@ export async function writeEvaluationCard(db:Database,p:Principal,taskId:string,
  return {revision:rev,id,score,replayed:false};
 }
 async function heads(db:Database,s:Scope){
- return db.query<{task_id:string;id:string|null;author_id:string|null;score_n:string|null;score_d:string|null;payload_json:string|null;digest:string|null;submission_rev_id:string|null}>(stmt(`SELECT a.task_id,a.submission_rev_id,v.id,v.author_id,v.score_n,v.score_d,v.payload_json,v.digest FROM evaluation_assignment a JOIN scoped_task t ON t.id=a.task_id AND t.state='ACTIVE'
+ return db.query<{task_id:string;judge_name:string;id:string|null;author_id:string|null;score_n:string|null;score_d:string|null;payload_json:string|null;digest:string|null;submission_rev_id:string|null}>(stmt(`SELECT a.task_id,coalesce(sp.display_name,u.login) judge_name,a.submission_rev_id,v.id,v.author_id,v.score_n,v.score_d,v.payload_json,v.digest FROM evaluation_assignment a JOIN scoped_task t ON t.id=a.task_id AND t.state='ACTIVE' JOIN user_account u ON u.id=t.assigned_user_id LEFT JOIN staff_profile sp ON sp.user_id=u.id AND sp.season_id=a.season_id
  LEFT JOIN evaluation_card_rev v ON v.task_id=a.task_id AND v.rev=(SELECT MAX(x.rev) FROM evaluation_card_rev x WHERE x.task_id=a.task_id)
  WHERE a.team_id=? AND a.department=? AND a.component=? AND a.rule_version_id=? ORDER BY a.task_id`,...scopeArgs(s)));
 }
@@ -65,9 +65,9 @@ async function derive(db:Database,s:Scope,committeeValue?:string){
  return {cards,result,digest,aggregation};
 }
 export async function readEvaluationReview(db:Database,p:Principal,taskId:string,authority:'LOCAL'|'CLOUD',committeeValue?:string){
- const s=await scope(db,p,taskId,authority,true),d=await derive(db,s,committeeValue),old=await approval(db,s);
+ const s=await scope(db,p,taskId,authority,true),d=await derive(db,s,committeeValue),old=await approval(db,s),correction=await openCorrection(db,s);
  const team=(await db.query<{name:string;code:string}>(stmt('SELECT coalesce(final_name,initial_name) name,team_code code FROM team WHERE id=? AND season_id=?',s.team_id,s.season_id)))[0];
- return {team,taskId,teamId:s.team_id,department:s.department,component:s.component,max:max(s),epochId:s.epoch_id,ruleVersionId:s.rule_version_id,cards:d.cards.map(c=>({taskId:c.task_id,revisionId:c.id,score:c.score_n===null?null:{numerator:c.score_n,denominator:c.score_d}})),candidate:d.result,inputDigest:d.digest,policy:d.aggregation,approval:old};
+ return {team,taskId,teamId:s.team_id,department:s.department,component:s.component,max:max(s),epochId:s.epoch_id,ruleVersionId:s.rule_version_id,cards:d.cards.map(c=>({taskId:c.task_id,judgeName:c.judge_name,revisionId:c.id,score:c.score_n===null?null:{numerator:c.score_n,denominator:c.score_d},payload:c.payload_json?JSON.parse(c.payload_json):null})),candidate:d.result,inputDigest:d.digest,policy:d.aggregation,approval:old,correctionOpen:!!correction,canApprove:d.result.status==='READY'&&(!old||!!correction&&old.input_digest!==d.digest)};
 }
 export async function approveEvaluation(db:Database,p:Principal,taskId:string,input:{inputDigest:string;reasonCode:string;committeeValue?:string},authority:'LOCAL'|'CLOUD',now=new Date()){
  const s=await scope(db,p,taskId,authority,true);if(!/^[A-Z0-9_]{3,64}$/.test(input.reasonCode))throw Error('REASON_REQUIRED');

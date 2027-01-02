@@ -1,3 +1,4 @@
+import {resolveTieBreaks} from '../robotics/tie-breaks.ts';
 import {stmt,type Database} from '../db/port.ts';
 import type {Principal} from '../auth/service.ts';
 import {permits} from '../access/policy.ts';
@@ -53,11 +54,12 @@ export async function collectResults(db:Database,s:Scope,authority:Authority,now
   const input:OverallInput={teamId:t.id,robotics:{teamId:t.id,engineeringOnTime:!!engineering,results},research:{teamId:t.id,report:value(report),presentation:value(presentation),discussion:value(discussion),reportOnTime:!!r,presentationOnTime:!!p,discussionAttended:!!discussion},social:{teamId:t.id,challenges:social},conduct};
   inputs.push(input);manifest.push({team:t,engineering,slots,marks,r,p,social,conduct,results});
  }
+ const tieBreak=await resolveTieBreaks(db,s,c.code,inputs.filter(t=>t.conduct==='ELIGIBLE').map(t=>t.robotics));for(const input of inputs){const order=tieBreak.orders.get(input.teamId);if(order!==undefined)input.robotics={...input.robotics,tieBreakOrder:order}}
  const computed=computeCategory(c.code,inputs,config.lateDaysPolicy??null,config.committeeAllocation??null);reviews.push(...computed.allocation.review);
  const names=new Map(teams.map(t=>[t.id,{teamCode:t.team_code,teamName:t.team_name}]));
  const fmt=(v:Exact|null)=>v?display(fromExact(v)):null;
  const projection={category:c.code,teams:inputs.map(input=>{const m=overallMetrics(c.code,input,config.lateDaysPolicy??null);const ranks=Object.fromEntries(Object.entries(computed.rankings).map(([track,rows])=>[track,rows.find(t=>t.teamId===input.teamId)?.rank??null]));return {...names.get(input.teamId)!,robotics:fmt(m.robotics),research:fmt(m.research),social:fmt(m.social),overall:m.display,complete:m.complete,ranks};}),awards:computed.allocation.awards.map(a=>({track:a.track,place:a.place,...names.get(a.teamId)!})),camp:computed.allocation.seats.map(a=>({basis:a.basis,...names.get(a.teamId)!}))};
- const source={scope:s,ruleDigest:c.source_digest,closed,end,pending,phases,roundAnnouncements,manifest,allocation:computed.allocation,rankings:computed.rankings},digest=await sha256(JSON.stringify(source)),after=await auditCount(db,s);
+ const source={scope:s,ruleDigest:c.source_digest,closed,end,pending,phases,roundAnnouncements,tieBreakEvidence:tieBreak.evidence,manifest,allocation:computed.allocation,rankings:computed.rankings},digest=await sha256(JSON.stringify(source)),after=await auditCount(db,s);
  if(before!==after)throw Error('RESULT_INPUT_CHANGED');
  return {digest,projection,manifest:source,review:[...new Set(reviews)].sort(),auditCount:after};
 }

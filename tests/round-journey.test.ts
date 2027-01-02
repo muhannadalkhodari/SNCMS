@@ -10,7 +10,9 @@ test('lost HTTP response replay, no duplicate revision, void attempt rejects old
  assert.equal((await request(command)).status,201);const repeated=await request(command);assert.equal(repeated.status,200);assert.equal((await repeated.json() as {replayed:boolean}).replayed,true);
  assert.equal((await db.query(stmt('SELECT COUNT(*) n FROM judge_card_rev')))[0]?.n,1);
  assert.equal((await request({...command,state:'DRAFT'})).status,409);
- const again=await retryRound(db,f.c.principal,{roundId:'demo-round',taskId:'demo-chief-task',epochId:ctx.epochId,expectedAttemptId:ctx.attemptId,reasonCode:'SYNTHETIC_RETRY'},'LOCAL');assert.equal(again.drawId,ctx.drawId);
+ const retryPath='/api/v1/robotics/tasks/demo-chief-task/attempts/'+ctx.attemptId+'/retry',post=(token:string)=>app.request(retryPath,{method:'POST',headers:{Cookie:'sncms_dev_session='+token,Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({reasonCode:'COMMITTEE_REPLAY'})});
+ assert.equal((await post(f.j.token)).status,404);const r=await post(f.c.token);assert.equal(r.status,201);const again=await r.json() as {drawId:string;attemptId:string};assert.equal(again.drawId,ctx.drawId);assert.equal((await post(f.c.token)).status,404);
+ assert.equal((await db.query<{state:string}>(stmt('SELECT state FROM round_attempt WHERE id=?',again.attemptId)))[0]?.state,'PLANNED');assert.equal((await db.query(stmt('SELECT id FROM round_timing_event WHERE attempt_id=?',again.attemptId))).length,0);
  assert.equal((await request(command)).status,404);assert.equal((await db.query(stmt('SELECT COUNT(*) n FROM judge_card_rev')))[0]?.n,1);
  }finally{db.close()}
 });

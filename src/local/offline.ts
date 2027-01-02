@@ -5,6 +5,7 @@ import {certificateRoutes} from '../core/certificates/http.ts';
 import {volunteerRoutes} from '../core/volunteer/http.ts';import {deriveImportKeys} from '../core/registration/crypto.ts';
 import {createPaperOriginals} from './paper-files.ts';
 import {startBackupSchedule} from './db/backup.ts';
+import {createProductRecovery} from './db/product-recovery.ts';
 import {serve} from '@hono/node-server';
 import {createServer} from 'node:https';
 import {readFileSync,existsSync,mkdirSync,openSync,closeSync,unlinkSync,writeFileSync,lstatSync} from 'node:fs';
@@ -40,7 +41,7 @@ export async function startOffline(config:OfflineConfig){
  const cert=readFileSync(config.certPath),key=readFileSync(config.keyPath),x509=new X509Certificate(cert),hostname=origin.hostname.replace(/^\[|\]$/g,'');
  if(Date.now()<Date.parse(x509.validFrom)||Date.now()>Date.parse(x509.validTo)||!(hostname.match(/^[0-9.:]+$/)?x509.checkIP(hostname):x509.checkHost(hostname)))throw Error('TLS_CERTIFICATE_HOST_OR_VALIDITY');
  const assets=loadAssets(config.root),dir=resolve(config.dataDir);mkdirSync(dir,{recursive:true,mode:0o700});
- const marker=join(dir,'SYNTHETIC_ONLY'),productMarker=join(dir,'PRODUCT_DEMO'),dbPath=join(dir,'sncms.sqlite'),lock=join(dir,'server.lock');
+ const marker=join(dir,'SYNTHETIC_ONLY'),productMarker=join(dir,'PRODUCT_DEMO'),dbPath=join(dir,'sncms.sqlite'),lock=join(dir,'server.lock'),existingDb=existsSync(dbPath);
  if(existsSync(dbPath)&&Boolean(config.productDemo)!==existsSync(productMarker))throw Error('REFUSE_MIXED_DEMO_DATABASE');
  if(existsSync(dbPath)&&(!existsSync(marker)||readFileSync(marker,'utf8')!=='SNCMS SYNTHETIC ONLY\n'))throw Error('REFUSE_UNMARKED_DATABASE');
  const fd=openSync(lock,'wx',0o600);writeFileSync(fd,String(process.pid));closeSync(fd);
@@ -49,17 +50,19 @@ export async function startOffline(config:OfflineConfig){
   if(!existsSync(marker))writeFileSync(marker,'SNCMS SYNTHETIC ONLY\n',{flag:'wx',mode:0o600});
   db=new SqliteDatabase(dbPath);await migrate(db);
   const productSecretPath=join(dir,'product-registration-key');
-  if(config.productDemo&&!existsSync(productSecretPath))writeFileSync(productSecretPath,crypto.getRandomValues(new Uint8Array(32)),{flag:'wx',mode:0o600});
+  if(config.productDemo&&!existsSync(productSecretPath)){if(existingDb)throw Error('PRODUCT_KEY_REQUIRED_FOR_EXISTING_DB');writeFileSync(productSecretPath,crypto.getRandomValues(new Uint8Array(32)),{flag:'wx',mode:0o600})}
   const productRegistration=config.productDemo?await demoRegistrationRuntime(db,Uint8Array.from(readFileSync(productSecretPath))):undefined;
   const users=(await db.query<{n:number}>(stmt('SELECT COUNT(*) n FROM user_account')))[0]!.n;
   if(!users){if(!config.initialDemoPassword||config.initialDemoPassword.length<16)throw Error('INITIAL_DEMO_PASSWORD_REQUIRED');if(config.productDemo){await initializeDemo(db,config.initialDemoPassword);await seedProductDemo(db,config.initialDemoPassword,new Date(),productRegistration?.keys);writeFileSync(productMarker,'SNCMS PRODUCT DEMO\n',{flag:'wx',mode:0o600})}else await seedSyntheticRound(db,config.initialDemoPassword);}
   if(Boolean(config.backupDir)!==Boolean(config.backupKeyPath))throw Error('BACKUP_CONFIG_REQUIRED');
-  if(config.backupDir&&config.backupKeyPath){const backupKey=readFileSync(config.backupKeyPath);schedule=startBackupSchedule(db,config.backupDir,backupKey,180_000,result=>{console.log(result.ok?'Encrypted local backup completed':'Encrypted local backup FAILED');});}
   if(Boolean(config.paperDir)!==Boolean(config.paperKeyPath))throw Error('PAPER_CONFIG_REQUIRED');
   const paperMaster=config.paperKeyPath?readFileSync(config.paperKeyPath):config.productDemo?readFileSync(productSecretPath):null;if(paperMaster&&paperMaster.length!==32)throw Error('PAPER_KEY_SIZE');
   const derivePaper=(label:string)=>createHash('sha256').update(label).update(paperMaster!).digest();
   const paperDir=config.paperDir??(config.productDemo?join(config.dataDir,'paper-originals'):undefined);
   const paper=paperDir&&paperMaster?{db,authority:'LOCAL' as const,syntheticOnly:true as const,productMode:!!config.productDemo,key:await crypto.subtle.importKey('raw',derivePaper('SNCMS-PAPER-QR') as Uint8Array<ArrayBuffer>,{name:'HMAC',hash:'SHA-256'},false,['sign','verify']),originals:createPaperOriginals(paperDir,derivePaper('SNCMS-PAPER-ORIGINAL'))}:undefined;
+  if(config.backupDir&&config.backupKeyPath){const backupKey=readFileSync(config.backupKeyPath),database=db,backupDir=config.backupDir;
+   const factory=config.productDemo&&paperDir&&paperMaster?()=>createProductRecovery(database,backupDir,backupKey,{registration:readFileSync(productSecretPath),paper:paperMaster},paperDir):undefined;
+   schedule=startBackupSchedule(database,backupDir,backupKey,180_000,result=>{console.log(result.ok?'Encrypted local backup completed':'Encrypted local backup FAILED');},factory);}
   const authOptions={service:new AuthService(db),origin:origin.origin,secureCookies:true};
   const app=createApp({mode:'local',version:'0.1.0',auth:authOptions,...(productRegistration?{product:{db,authority:'LOCAL' as const,syntheticOnly:true as const,registrationKeys:productRegistration.keys},registration:productRegistration}:{}),robotics:{db,authority:'LOCAL',syntheticOnly:true,requireReadiness:!!config.productDemo},evaluation:{db,authority:'LOCAL',syntheticOnly:true}});if(paper)app.route('/api/v1/paper',paperRoutes(authOptions,paper));const volunteerKeys=config.volunteerKeyPath?await deriveImportKeys(readFileSync(config.volunteerKeyPath)):undefined;if(volunteerKeys)app.route('/api/v1/volunteer',volunteerRoutes(authOptions,db,volunteerKeys,true));if(config.registrationKeyPath)app.route('/api/v1/certificates',certificateRoutes(authOptions,db,{roster:await deriveImportKeys(readFileSync(config.registrationKeyPath)),...(volunteerKeys?{volunteer:volunteerKeys}:{})},true));
   const fetch=async(request:Request)=>{

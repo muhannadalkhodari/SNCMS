@@ -1,6 +1,6 @@
 import type {RobotCategory} from './animals.ts';
 export type CountedResult={state:'PLAYED';score:number;violations:number}|{state:'MISSED'};
-export interface RankingInput {teamId:string;engineeringOnTime:boolean;results:readonly CountedResult[]}
+export interface RankingInput {teamId:string;engineeringOnTime:boolean;results:readonly CountedResult[];tieBreakOrder?:number}
 export interface RankingMetrics {teamId:string;played:number;complete:boolean;total:number|null;dropped:number|null;best:number|null;violations:number;normalized:{numerator:number;denominator:number}|null}
 export function roboticsMetrics(category:RobotCategory,team:RankingInput):RankingMetrics{
  const max=category==='SCHOOL'?200:250;
@@ -13,7 +13,7 @@ export function roboticsMetrics(category:RobotCategory,team:RankingInput):Rankin
 export interface RankedRobotics extends RankingMetrics {rank:number|null;status:'RANKED'|'REVIEW_REQUIRED'|'INCOMPLETE';reason:string|null}
 export function rankRobotics(category:RobotCategory,teams:readonly RankingInput[]):RankedRobotics[]{
  if(new Set(teams.map(t=>t.teamId)).size!==teams.length)throw Error('TEAM_DUPLICATE');
- const m=teams.map(t=>roboticsMetrics(category,t));const eligible=m.filter(t=>t.complete&&t.total!==null);const rows:RankedRobotics[]=[];
+ const resolved=new Map(teams.map(t=>[t.teamId,t.tieBreakOrder]));const m=teams.map(t=>roboticsMetrics(category,t));const eligible=m.filter(t=>t.complete&&t.total!==null);const rows:RankedRobotics[]=[];
  const groups=new Map<number,RankingMetrics[]>();for(const t of eligible){const g=groups.get(t.total!)??[];g.push(t);groups.set(t.total!,g)}
  let nextRank=1;
  for(const [,g] of [...groups.entries()].sort(([a],[b])=>b-a)){
@@ -21,8 +21,9 @@ export function rankRobotics(category:RobotCategory,teams:readonly RankingInput[
   if(g.length>1&&g.some(t=>t.dropped===null)){rows.push(...g.sort((a,b)=>a.teamId.localeCompare(b.teamId)).map(t=>({...t,rank:null,status:'REVIEW_REQUIRED' as const,reason:'MISSING_FOURTH_TIE'})));nextRank+=g.length;continue;}
   const sorted=g.sort((a,b)=>(b.dropped??0)-(a.dropped??0)||(b.best??0)-(a.best??0)||a.violations-b.violations||a.teamId.localeCompare(b.teamId));
   for(let i=0;i<sorted.length;){let j=i+1;const a=sorted[i]!;while(j<sorted.length&&sorted[j]!.dropped===a.dropped&&sorted[j]!.best===a.best&&sorted[j]!.violations===a.violations)j++;
-   const group=sorted.slice(i,j),tied=group.length>1;
-   rows.push(...group.map(t=>({...t,rank:tied?null:nextRank,status:tied?'REVIEW_REQUIRED' as const:'RANKED' as const,reason:tied?'TIE_BREAK_REQUIRED':null})));nextRank+=group.length;i=j;
+   const group=sorted.slice(i,j),tied=group.length>1,ord=group.map(t=>resolved.get(t.teamId)),settled=tied&&ord.every(n=>Number.isSafeInteger(n)&&Number(n)>=1&&Number(n)<=group.length)&&new Set(ord).size===group.length;
+   if(settled)rows.push(...group.sort((a,b)=>resolved.get(a.teamId)!-resolved.get(b.teamId)!).map((t,k)=>({...t,rank:nextRank+k,status:'RANKED' as const,reason:null})));
+   else rows.push(...group.map(t=>({...t,rank:tied?null:nextRank,status:tied?'REVIEW_REQUIRED' as const:'RANKED' as const,reason:tied?'TIE_BREAK_REQUIRED':null})));nextRank+=group.length;i=j;
   }
  }
  rows.push(...m.filter(t=>!t.complete||t.total===null).map(t=>({...t,rank:null,status:'INCOMPLETE' as const,reason:'COMPLETION_REQUIRED'})));

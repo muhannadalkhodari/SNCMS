@@ -1,10 +1,11 @@
+import {retryRound} from './draw.ts';
 import {transitionRound} from './timing.ts';
 import {displayProjection} from './display.ts';
 import {Hono} from 'hono';import {getCookie} from 'hono/cookie';
 import type {AuthOptions} from '../auth/http.ts';import type {Database} from '../db/port.ts';
 import {readOwnCard,writeOwnCard,type CardCommand} from './cards.ts';
-import {chiefRoundContext,requestCorrection,approveRound} from './approval.ts';
-import {readReconciliation,refreshReconciliation} from './reconciliation.ts';
+import {chiefRoundContext,requestCorrection,approveRound,announceApprovedRound} from './approval.ts';
+import {readReconciliation,refreshReconciliation,authorizeReconciliation} from './reconciliation.ts';
 export interface RoboticsRuntime{db:Database;authority:'LOCAL'|'CLOUD';syntheticOnly:true;requireReadiness?:boolean}
 export function roboticsRoutes(options:AuthOptions,runtime:RoboticsRuntime){
  if(!runtime.syntheticOnly)throw Error('ROBOTICS_RUNTIME_NOT_ACCEPTED');
@@ -45,6 +46,8 @@ export function roboticsRoutes(options:AuthOptions,runtime:RoboticsRuntime){
    if(!b||typeof b!=='object'||Array.isArray(b))return c.json({error:'INVALID_REQUEST'},400);
    const v=b as Record<string,unknown>,task=c.req.param('taskId'),attempt=c.req.param('attemptId');
    if(['start','end'].includes(c.req.param('action'))&&Object.keys(v).length===0){try{return c.json(await transitionRound(runtime.db,p,task,attempt,c.req.param('action')==='start'?'START':'END',runtime.authority,new Date(),runtime.requireReadiness===true))}catch(e){return c.json({error:e instanceof Error&&e.message==='NOT_FOUND'?'NOT_FOUND':e instanceof Error&&e.message==='ROUND_PREREQUISITES'?'ROUND_PREREQUISITES':'ROUND_NOT_READY'},e instanceof Error&&e.message==='NOT_FOUND'?404:409)}}
+   if(c.req.param('action')==='retry'&&Object.keys(v).length===1&&['ARENA_INTERRUPTION','STAFF_ERROR','SAFETY_STOP','COMMITTEE_REPLAY'].includes(String(v.reasonCode))){try{const {a}=await authorizeReconciliation(runtime.db,p,task,attempt,runtime.authority,true);return c.json(await retryRound(runtime.db,p,{roundId:a.round_id,taskId:task,epochId:a.epoch_id,expectedAttemptId:attempt,reasonCode:String(v.reasonCode)},runtime.authority),201)}catch(e){return c.json({error:e instanceof Error&&e.message==='NOT_FOUND'?'NOT_FOUND':'REVIEW_REQUIRED'},e instanceof Error&&e.message==='NOT_FOUND'?404:409)}}
+   if(c.req.param('action')==='announce'&&Object.keys(v).length===1&&Number.isSafeInteger(v.revision)){try{return c.json(await announceApprovedRound(runtime.db,p,task,attempt,Number(v.revision),runtime.authority))}catch(e){return c.json({error:e instanceof Error&&e.message==='NOT_FOUND'?'NOT_FOUND':'REVIEW_REQUIRED'},e instanceof Error&&e.message==='NOT_FOUND'?404:409)}}
    if(c.req.param('action')==='refresh'&&Object.keys(v).length===0){try{return c.json(await refreshReconciliation(runtime.db,p,task,attempt,runtime.authority))}catch{return c.json({error:'REVIEW_REQUIRED'},409)}}
    if(!Number.isSafeInteger(v.expectedApprovalRevision)||typeof v.reasonCode!=='string')return c.json({error:'INVALID_REQUEST'},400);
    try{
