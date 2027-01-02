@@ -1,3 +1,6 @@
+import {productTasks} from './tasks.ts';
+import {resultsDesk,resultsAction,publicActiveResults,productSkills} from './results.ts';
+import {staffingDetails,prepareRoundStaff,drawForTask,assignProductStaff} from './staffing.ts';
 import {productTeamDetail} from './team-detail.ts';
 import {checkinTeams,checkinDetail,changeCheckin,changeOriginal,inspectionDetail,changeInspection} from './operations.ts';
 import type {ImportKeys} from '../registration/crypto.ts';
@@ -7,7 +10,7 @@ import {getCookie} from 'hono/cookie';
 import {stmt,type Database} from '../db/port.ts';
 import type {AuthOptions} from '../auth/http.ts';
 import {activeSeason} from '../season/active.ts';
-import {visibleTask,permits} from '../access/policy.ts';
+import {permits} from '../access/policy.ts';
 import type {Principal} from '../auth/service.ts';
 type Scope={id:string;code:string;label:string};
 const roleNames:Record<string,string>={SYSTEM_ADMIN:'مسؤول النظام',SEASON_ADMIN:'مدير الموسم',REGISTRATION:'التسجيل',FINANCE:'الرسوم',SCHEDULER:'الجدولة',RECEPTION:'الاستقبال',DELIVERY:'التسليم',INSPECTOR:'الفحص',ROBOTICS_JUDGE:'حكم الروبوتيك',STATION:'المحطة',RESEARCH_JUDGE:'حكم البحث',SOCIAL_JUDGE:'حكم التواصل',COMPETITION_CHIEF:'رئيس الحكام',APPEALS_DESK:'الاعتراضات',PAPER_REVIEWER:'المراجعة الورقية',RESULTS:'النتائج',PUBLISHER:'النشر',VOLUNTEER:'متطوع',TEAM_REP:'ممثل الفريق'};
@@ -23,26 +26,25 @@ export function productRoutes(auth:AuthOptions,r:ProductRuntime){
   return {season,categories,grants,teamCategories,manager,systemAdmin};
  }
  app.get('/available',c=>c.json({available:true,syntheticOnly:true}));
+ app.get('/public/results/:code',async c=>{try{const r0=await publicActiveResults(r.db,c.req.param('code'));return r0?c.json(r0):c.json({error:'NOT_RELEASED'},404)}catch{return c.json({error:'NOT_RELEASED'},404)}});
  app.use('*',async(c,next)=>{const token=getCookie(c,cookie),p=token?await auth.service.authenticate(token):null;if(!p)return c.json({error:'UNAUTHENTICATED'},401);await next()});
  async function principal(token:string|undefined){return token?(await auth.service.authenticate(token))!:null!}
  app.get('/context',async c=>{
   const p=await principal(getCookie(c,cookie));if(!p)return c.json({error:'UNAUTHENTICATED'},401);
-  try{const v=await context(p);return c.json({season:{title:v.season.title,id:v.season.id,epochId:v.season.epoch_id,timezone:v.season.timezone,authority:v.season.authority},categories:v.categories,assignableRoles:v.manager?assignableSeasonRoles.map(code=>({code,label:roleNames[code]})):[],roles:[...new Set(v.grants.map(g=>g.role_code))].map(code=>({code,label:roleNames[code]??code})),access:{teams:v.teamCategories.some(x=>x.read),schedule:v.teamCategories.some(x=>x.schedule),personnel:v.manager||v.systemAdmin,archive:v.manager,accounts:v.manager||v.systemAdmin,checkin:v.manager||v.grants.some(g=>g.role_code==='RECEPTION')}})}catch{return c.json({error:'ACTIVE_SEASON_REQUIRED'},409)}
+  try{const v=await context(p);return c.json({season:{title:v.season.title,id:v.season.id,epochId:v.season.epoch_id,timezone:v.season.timezone,authority:v.season.authority},categories:v.categories,assignableRoles:v.manager?assignableSeasonRoles.map(code=>({code,label:roleNames[code]})):[],roles:[...new Set(v.grants.map(g=>g.role_code))].map(code=>({code,label:roleNames[code]??code})),access:{teams:v.teamCategories.some(x=>x.read),schedule:v.teamCategories.some(x=>x.schedule),personnel:v.manager||v.systemAdmin,archive:v.manager,accounts:v.manager||v.systemAdmin,checkin:v.manager||v.grants.some(g=>g.role_code==='RECEPTION'),results:v.manager||v.grants.some(g=>['RESULTS','PUBLISHER'].includes(g.role_code)),skills:v.manager||v.grants.some(g=>['RESULTS','SCHEDULER'].includes(g.role_code))}})}catch{return c.json({error:'ACTIVE_SEASON_REQUIRED'},409)}
+ });
+ app.get('/dashboard',async c=>{
+  const p=await principal(getCookie(c,cookie));if(!p)return c.json({error:'UNAUTHENTICATED'},401);try{
+   const v=await context(p);let teams=0,paid=0,locked=0,rounds=0,running=0,completed=0;const count=async(q:string,...args:string[])=>(await r.db.query<{n:number}>(stmt(q,...args)))[0]?.n??0;
+   for(const x of v.teamCategories){if(x.read){teams+=await count('SELECT COUNT(*) n FROM team WHERE season_id=? AND category_id=?',v.season.id,x.cat.id);locked+=await count("SELECT COUNT(*) n FROM team WHERE season_id=? AND category_id=? AND roster_status='LOCKED'",v.season.id,x.cat.id);paid+=await count("SELECT COUNT(*) n FROM team t WHERE t.season_id=? AND t.category_id=? AND (SELECT status FROM payment p WHERE p.team_id=t.id ORDER BY review_revision DESC LIMIT 1) IN('CONFIRMED','EXCEPTION')",v.season.id,x.cat.id)}
+    if(x.schedule){rounds+=await count("SELECT COUNT(*) n FROM round WHERE season_id=? AND category_id=? AND state NOT IN('DRAFT','VOID')",v.season.id,x.cat.id);running+=await count("SELECT COUNT(*) n FROM round WHERE season_id=? AND category_id=? AND state='RUNNING'",v.season.id,x.cat.id);completed+=await count("SELECT COUNT(*) n FROM round WHERE season_id=? AND category_id=? AND state='ENDED'",v.season.id,x.cat.id)}}
+   const tasks=await count("SELECT COUNT(*) n FROM scoped_task WHERE season_id=? AND assigned_user_id=? AND state='ACTIVE'",v.season.id,p.userId);
+   return c.json({teams:v.teamCategories.some(x=>x.read)?{total:teams,paid,locked}:null,rounds:v.teamCategories.some(x=>x.schedule)?{total:rounds,running,completed}:null,tasks});
+  }catch{return c.json({error:'ACTIVE_SEASON_REQUIRED'},409)}
  });
  app.get('/tasks',async c=>{
   const p=await principal(getCookie(c,cookie));if(!p)return c.json({error:'UNAUTHENTICATED'},401);
-  try{const {season}=await context(p),kind=c.req.query('kind')??'',candidates=await r.db.query<{id:string}>(stmt("SELECT id FROM scoped_task WHERE season_id=? AND assigned_user_id=? AND state='ACTIVE' AND (?='' OR kind=?) ORDER BY id LIMIT 501",season.id,p.userId,kind,kind));if(candidates.length>500)return c.json({error:'FILTER_REQUIRED'},409);const tasks=(await Promise.all(candidates.map(t=>visibleTask(r.db,p,t.id)))).filter(t=>t!==null);const details=[];
-  for(const t of tasks){
-   const match=(await r.db.query(stmt(`SELECT r.ordinal,sl.starts_at,vr.label arena,r.state,c.code category,
-   (SELECT group_concat(coalesce(tt.final_name,tt.initial_name),' / ') FROM round_slot rs JOIN team tt ON tt.id=rs.team_id WHERE rs.round_id=r.id) teams,
-   a.state attempt
-   FROM round_task_link l JOIN round r ON r.id=l.round_id JOIN category c ON c.id=r.category_id JOIN schedule_slot sl ON sl.id=r.schedule_slot_id JOIN venue_resource vr ON vr.id=sl.resource_id LEFT JOIN round_attempt a ON a.round_id=r.id AND a.state<>'VOID' WHERE l.task_id=?`,t.id)))[0];
-   const evaluation=(await r.db.query(stmt(`SELECT a.department,a.component,t.team_code,coalesce(t.final_name,t.initial_name) team_name,c.code category
-   FROM (SELECT task_id,department,component,team_id,season_id,category_id FROM evaluation_assignment UNION ALL SELECT task_id,department,component,team_id,season_id,category_id FROM evaluation_chief_scope) a JOIN team t ON t.id=a.team_id AND t.season_id=a.season_id JOIN category c ON c.id=a.category_id WHERE a.task_id=?`,t.id)))[0];
-   const inspection=(await r.db.query(stmt('SELECT coalesce(team.final_name,team.initial_name) team_name,team.team_code,c.code category FROM inspection_assignment a JOIN team ON team.id=a.team_id JOIN category c ON c.id=a.category_id WHERE a.task_id=?',t.id)))[0];
-   details.push({id:t.id,kind:t.kind,revision:t.revision,match:match??null,evaluation:evaluation??null,inspection:inspection??null});
-  }
-  return c.json({tasks:details})}catch{return c.json({error:'ACTIVE_SEASON_REQUIRED'},409)}
+  try{return c.json({tasks:await productTasks(r.db,p,c.req.query('kind')??'')})}catch{return c.json({error:'TASKS_REVIEW_REQUIRED'},409)}
  });
  app.get('/teams/:id',async c=>{const p=await principal(getCookie(c,cookie));if(!p)return c.json({error:'UNAUTHENTICATED'},401);try{return c.json(await productTeamDetail(r.db,p,c.req.param('id'),r.registrationKeys))}catch{return c.json({error:'NOT_FOUND'},404)}});
  app.get('/checkin',async c=>{const p=await principal(getCookie(c,cookie));if(!p)return c.json({error:'UNAUTHENTICATED'},401);const day=Number(c.req.query('day')??1);if(day!==1&&day!==2)return c.json({error:'INVALID_DAY'},400);try{return c.json(await checkinTeams(r.db,p,day))}catch{return c.json({error:'NOT_FOUND'},404)}});
@@ -82,6 +84,22 @@ export function productRoutes(auth:AuthOptions,r:ProductRuntime){
   try{const b=await c.req.json<Record<string,unknown>>();if(!b||Object.keys(b).length!==3||!['GRANT','REVOKE'].includes(String(b.action))||typeof b.role!=='string'||!(b.categoryId===null||typeof b.categoryId==='string'))return c.json({error:'INVALID_REQUEST'},400);
    return c.json(await changeStaffRole(r.db,p,c.req.param('id'),{action:b.action as 'GRANT'|'REVOKE',role:b.role,categoryId:b.categoryId},r.authority))
   }catch(e){return c.json({error:e instanceof Error&&e.message==='NOT_FOUND'?'NOT_FOUND':'ROLE_REVIEW_REQUIRED'},e instanceof Error&&e.message==='NOT_FOUND'?404:409)}
+ });
+ app.get('/results/:code',async c=>{const p=await principal(getCookie(c,cookie));if(!p)return c.json({error:'UNAUTHENTICATED'},401);try{return c.json(await resultsDesk(r.db,p,c.req.param('code'),r.authority))}catch{return c.json({error:'REVIEW_REQUIRED'},409)}});
+ app.get('/skills/:code',async c=>{const p=await principal(getCookie(c,cookie));if(!p)return c.json({error:'UNAUTHENTICATED'},401);try{return c.json(await productSkills(r.db,p,c.req.param('code'),r.authority))}catch{return c.json({error:'NOT_FOUND'},404)}});
+ app.post('/results/:code/:action',async c=>{const p=await principal(getCookie(c,cookie));if(!p)return c.json({error:'UNAUTHENTICATED'},401);if(c.req.header('Origin')!==auth.origin)return c.json({error:'FORBIDDEN'},403);
+  if(!c.req.header('Content-Type')?.startsWith('application/json'))return c.json({error:'INVALID_REQUEST'},400);
+  try{const b=await c.req.json<Record<string,unknown>>();if(!b||Object.keys(b).length!==2||!Number.isSafeInteger(b.revision)||typeof b.privacyReviewed!=='boolean')return c.json({error:'INVALID_REQUEST'},400);
+  return c.json(await resultsAction(r.db,p,c.req.param('code'),c.req.param('action'),Number(b.revision),b.privacyReviewed,r.authority),201)}catch{return c.json({error:'RESULT_REVIEW_REQUIRED'},409)}
+ });
+ app.get('/staffing/:id',async c=>{const p=await principal(getCookie(c,cookie));if(!p)return c.json({error:'UNAUTHENTICATED'},401);try{return c.json(await staffingDetails(r.db,p,c.req.param('id')))}catch{return c.json({error:'NOT_FOUND'},404)}});
+ app.post('/staffing/:action/:id',async c=>{const p=await principal(getCookie(c,cookie));if(!p)return c.json({error:'UNAUTHENTICATED'},401);if(c.req.header('Origin')!==auth.origin)return c.json({error:'FORBIDDEN'},403);if(!c.req.header('Content-Type')?.startsWith('application/json'))return c.json({error:'INVALID_REQUEST'},400);
+  try{const raw=await c.req.text();if(raw.length>2048)return c.json({error:'INVALID_REQUEST'},400);const b=JSON.parse(raw),id=c.req.param('id'),action=c.req.param('action');if(!b||typeof b!=='object'||Array.isArray(b))return c.json({error:'INVALID_REQUEST'},400);
+   if(action==='prepare'&&Object.keys(b).length===2&&typeof b.judgeId==='string'&&typeof b.chiefId==='string')return c.json(await prepareRoundStaff(r.db,p,id,b,r.authority),201);
+   if(action==='draw'&&!Object.keys(b).length)return c.json(await drawForTask(r.db,p,id,r.authority),201);
+   if(action==='assign'&&Object.keys(b).length===5&&Number.isSafeInteger(b.revision)&&['SINGLE','DUAL'].includes(b.mode)&&typeof b.judgeA==='string'&&(b.judgeB===null||typeof b.judgeB==='string')&&typeof b.camera==='string')return c.json(await assignProductStaff(r.db,p,id,b,r.authority),201);
+   return c.json({error:'INVALID_REQUEST'},400)
+  }catch(e){return c.json({error:e instanceof Error&&e.message==='NOT_FOUND'?'NOT_FOUND':'STAFFING_REVIEW_REQUIRED'},e instanceof Error&&e.message==='NOT_FOUND'?404:409)}
  });
  app.get('/schedule',async c=>{
   const p=await principal(getCookie(c,cookie));if(!p)return c.json({error:'UNAUTHENTICATED'},401);

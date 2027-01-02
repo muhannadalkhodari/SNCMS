@@ -18,7 +18,7 @@ if(demo){
   if(path||!origin||!process.env.SNCMS_DEMO_PASSWORD)throw new Error('Synthetic demo requires no persistent DB, origin and protected demo password');
   const runtime=await createDemoRuntime(process.env.SNCMS_DEMO_PASSWORD);
   auth={service:runtime.authService,origin,secureCookies:origin.startsWith('https:')};registration=runtime.registration;evaluation={db:runtime.db,authority:'LOCAL',syntheticOnly:true};
-  if(process.env.SNCMS_PRODUCT_DEMO==='1'){await seedProductDemo(runtime.db,process.env.SNCMS_DEMO_PASSWORD,new Date(),runtime.registration.keys);robotics={db:runtime.db,authority:'LOCAL',syntheticOnly:true};product={db:runtime.db,authority:'LOCAL',syntheticOnly:true,registrationKeys:runtime.registration.keys};}
+  if(process.env.SNCMS_PRODUCT_DEMO==='1'){await seedProductDemo(runtime.db,process.env.SNCMS_DEMO_PASSWORD,new Date(),runtime.registration.keys);robotics={db:runtime.db,authority:'LOCAL',syntheticOnly:true,requireReadiness:true};product={db:runtime.db,authority:'LOCAL',syntheticOnly:true,registrationKeys:runtime.registration.keys};}
   else if(process.env.SNCMS_ROBOTICS_DEMO==='1'){await seedSyntheticRound(runtime.db,process.env.SNCMS_DEMO_PASSWORD);robotics={db:runtime.db,authority:'LOCAL',syntheticOnly:true};}
 }else if(Boolean(path)!==Boolean(origin))throw new Error('DB path and auth origin must both be configured');
 else if(path&&origin){

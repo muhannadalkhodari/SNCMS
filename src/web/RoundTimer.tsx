@@ -14,8 +14,8 @@ export function RoundTimer({taskId,attemptId,attemptState,clock,serverNow,disabl
  const remain=clock?.startedAt&&clock.durationMs?Math.max(0,Math.min(clock.durationMs,Date.parse(clock.startedAt)+clock.durationMs-(now+offset))):null;
  async function send(action:'start'|'end'){
   setBusy(true);setError('');
-  try{const response=await fetch(path+'/attempts/'+encodeURIComponent(attemptId)+'/'+action,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}'});if(!response.ok)throw Error();const out=await response.json();onTiming(out.state,{startedAt:out.startedAt,endedAt:out.endedAt,durationMs:out.durationMs},out.serverNow)}
-  catch{setError('لم يؤكد الخادم الإجراء. تحقق من الاتصال وحالة الحلبة ثم حاول مجدداً.')}finally{setBusy(false)}
+  try{const response=await fetch(path+'/attempts/'+encodeURIComponent(attemptId)+'/'+action,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}'});if(!response.ok){const out=await response.json().catch(()=>({}));throw Error(out.error??'ROUND_NOT_READY')}const out=await response.json();onTiming(out.state,{startedAt:out.startedAt,endedAt:out.endedAt,durationMs:out.durationMs},out.serverNow)}
+  catch(e){setError(e instanceof Error&&e.message==='ROUND_PREREQUISITES'?'لا يمكن بدء الجولة: تحقق من الحضور والتعهدات والفحص والتقرير الهندسي للفريقين.':'لم يؤكد الخادم الإجراء. تحقق من الاتصال وحالة الحلبة ثم حاول مجدداً.')}finally{setBusy(false)}
  }
  if(disabled)return null;
  const seconds=Math.ceil((remain??0)/1000);

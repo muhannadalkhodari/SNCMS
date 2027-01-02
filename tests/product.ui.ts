@@ -13,7 +13,7 @@ import {stmt} from '../src/core/db/port.ts';
 test('approved product journey: manager, 24 teams and 48 rounds, separate judges, anonymous hall displays, manual start',async()=>{
  const password=randomHex(16),demo=await createDemoRuntime(password),db=demo.db,origin='http://127.0.0.1:15181';
  await seedProductDemo(db,password,new Date(),demo.registration.keys);
- const app=createApp({mode:'local',version:'test',auth:{service:demo.authService,origin,secureCookies:false},registration:demo.registration,robotics:{db,authority:'LOCAL',syntheticOnly:true},evaluation:{db,authority:'LOCAL',syntheticOnly:true},product:{db,authority:'LOCAL',syntheticOnly:true,registrationKeys:demo.registration.keys}});
+ const app=createApp({mode:'local',version:'test',auth:{service:demo.authService,origin,secureCookies:false},registration:demo.registration,robotics:{db,authority:'LOCAL',syntheticOnly:true,requireReadiness:true},evaluation:{db,authority:'LOCAL',syntheticOnly:true},product:{db,authority:'LOCAL',syntheticOnly:true,registrationKeys:demo.registration.keys}});
  const api=serve({fetch:app.fetch,hostname:'127.0.0.1',port:18795});const vite=await createServer({configFile:false,server:{host:'127.0.0.1',port:15181,strictPort:true,proxy:{'/api':'http://127.0.0.1:18795'}}});let browser;
  try{
   await vite.listen();
@@ -40,10 +40,10 @@ test('approved product journey: manager, 24 teams and 48 rounds, separate judges
   assert.equal(await hall2.$('.display-round.LIVE'),null);await board.waitForSelector('.display-row.LIVE');
   assert.equal((await db.query(stmt("SELECT * FROM round_timing_event WHERE kind='START'"))).length,1);
   await hall1.reload();await hall1.waitForSelector('.display-round.LIVE');assert.equal((await db.query(stmt("SELECT * FROM round_timing_event WHERE kind='START'"))).length,1);
-  const reception=await open('/admin#checkin',390);await login(reception,'reception');await reception.waitForSelector('.product-table tbody tr button');await reception.click('.product-table tbody tr button');await reception.waitForSelector('.product-task button');
+  const reception=await open('/admin#checkin',390);await login(reception,'reception');await reception.waitForSelector('.product-table tbody tr button');await (await reception.$$('.product-table tbody tr button'))[1]!.click();await reception.waitForSelector('.product-task button');
   await reception.evaluate(()=>[...document.querySelectorAll<HTMLButtonElement>('.product-task button')].find(b=>b.textContent==='حاضر')?.click());
   await reception.waitForFunction(()=>Array.from(document.querySelectorAll('.product-task .pill')).some(x=>x.textContent==='حاضر'));
-  const inspector=await open('/judge#INSPECTION',390);await login(inspector,'inspector');await inspector.waitForSelector('.product-task button');await inspector.click('.product-task button');await inspector.waitForSelector('input[type=number]');
+  const inspector=await open('/judge#INSPECTION',390);await login(inspector,'inspector');await inspector.waitForSelector('.product-task button');await (await inspector.$$('.product-task button'))[1]!.click();await inspector.waitForSelector('input[type=number]');
   for(const el of await inspector.$$('input[type=number]'))await el.type('299');
   for(const el of await inspector.$$('form select'))await el.select('yes');
   await inspector.click('form button');await inspector.waitForFunction(()=>document.querySelector('.notice')?.textContent?.includes('ناجح'));

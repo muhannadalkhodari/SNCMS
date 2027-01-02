@@ -1,3 +1,5 @@
+import {roundPrerequisites} from '../operations/inspection.ts';
+import {sha256} from '../auth/crypto.ts';
 import {stmt,type Database} from '../db/port.ts';
 import type {Principal} from '../auth/service.ts';
 import {auditInsert} from '../access/audit.ts';
@@ -25,7 +27,7 @@ const predicate=`FROM round_judge_assignment j JOIN round_attempt a ON a.id=j.at
  AND ra.role_code='ROBOTICS_JUDGE' AND ra.state='ACTIVE' AND (ra.valid_until IS NULL OR ra.valid_until>?)
  AND ss.revoked_at IS NULL AND ss.expires_at>? AND u.state='ACTIVE' AND sl.state='ACTIVE' AND sp.status='APPROVED'`;
 /** No schedule time appears in the START condition. Every transition is a manual, scoped write. */
-export async function transitionRound(db:Database,p:Principal,taskId:string,attemptId:string,kind:TimerKind,authority:'LOCAL'|'CLOUD',now=new Date()){
+export async function transitionRound(db:Database,p:Principal,taskId:string,attemptId:string,kind:TimerKind,authority:'LOCAL'|'CLOUD',now=new Date(),requireReadiness=false){
  const at=now.toISOString(),args=[p.sessionId,taskId,p.userId,authority,at,at];
  const a=(await db.query<Context>(stmt('SELECT a.id,a.round_id,a.season_id,a.category_id,a.epoch_id,a.rule_version_id,a.state,a.revision,r.kind,sl.resource_id,j.role '+predicate+' AND a.id=?',...args,attemptId)))[0];
  if(!a||!await permits(db,p,'robotics.submit',{seasonId:a.season_id,categoryId:a.category_id,taskId},now))throw Error('NOT_FOUND');
@@ -34,6 +36,16 @@ export async function transitionRound(db:Database,p:Principal,taskId:string,atte
  if((kind==='START'&&clock.startedAt)||(kind==='END'&&clock.endedAt))return {...clock,serverNow:at,replayed:true,state:a.state};
  const start=kind==='START';
  if(start&&a.state!=='PLANNED'||!start&&(a.state!=='RUNNING'||!clock.startedAt||now.getTime()<Date.parse(clock.startedAt)+duration))throw Error('ROUND_NOT_READY');
+ let readinessCount:number|null=null;
+ if(start&&requireReadiness){
+  const meta=(await db.query<{config_json:string;timezone:string;event_day1:string|null;event_day2:string|null}>(stmt('SELECT rv.config_json,s.timezone,s.event_day1,s.event_day2 FROM rule_version rv JOIN season s ON s.id=rv.season_id WHERE rv.id=? AND s.id=?',a.rule_version_id,a.season_id)))[0];
+  if(!meta)throw Error('ROUND_PREREQUISITES');
+  const dayString=new Intl.DateTimeFormat('sv-SE',{timeZone:meta.timezone,year:'numeric',month:'2-digit',day:'2-digit'}).format(now),day=dayString===meta.event_day1?1:dayString===meta.event_day2?2:null;
+  if(!day)throw Error('ROUND_PREREQUISITES');
+  readinessCount=(await db.query<{n:number}>(stmt('SELECT COUNT(*) n FROM audit_event WHERE season_id=?',a.season_id)))[0]!.n;
+  const digest=await sha256(meta.config_json),teams=await db.query<{team_id:string}>(stmt('SELECT team_id FROM round_slot WHERE round_id=? AND season_id=?',a.round_id,a.season_id));
+  if(!teams.length||!(await Promise.all(teams.map(t=>roundPrerequisites(db,t.team_id,day,digest)))).every(t=>t.eligible))throw Error('ROUND_PREREQUISITES');
+ }
  // Each arena must finish the prior review/result display first. Other arenas remain independent.
  const arenaIdle=`NOT EXISTS(SELECT 1 FROM round other JOIN schedule_slot os ON os.id=other.schedule_slot_id JOIN round_attempt oa ON oa.round_id=other.id AND oa.state<>'VOID'
   WHERE other.season_id=a.season_id AND os.resource_id=sl.resource_id AND oa.id<>a.id AND os.state='ACTIVE'
@@ -43,7 +55,7 @@ export async function transitionRound(db:Database,p:Principal,taskId:string,atte
  `a.state='RUNNING' AND EXISTS(SELECT 1 FROM round_timing_event ev WHERE ev.attempt_id=a.id AND ev.kind='START' AND ev.occurred_at<=?) AND NOT EXISTS(SELECT 1 FROM round_timing_event WHERE attempt_id=a.id AND kind='END')`;
  const relative=new Date(now.getTime()-(start?180_000:duration)).toISOString(),g=crypto.randomUUID(),state=start?'RUNNING':'ENDED';
  try{await db.batch([
-  stmt('INSERT INTO write_guard(id,ok) SELECT ?,CASE WHEN EXISTS(SELECT 1 '+predicate+' AND a.id=? AND a.revision=? AND '+condition+') THEN 1 ELSE 0 END',g,...args,a.id,a.revision,relative),
+  stmt('INSERT INTO write_guard(id,ok) SELECT ?,CASE WHEN EXISTS(SELECT 1 '+predicate+' AND a.id=? AND a.revision=? AND '+condition+' AND (? IS NULL OR (SELECT COUNT(*) FROM audit_event WHERE season_id=a.season_id)=?)) THEN 1 ELSE 0 END',g,...args,a.id,a.revision,relative,readinessCount,readinessCount),
   stmt('INSERT INTO round_timing_event VALUES(?,?,?,?,?,?,?)',crypto.randomUUID(),a.id,a.epoch_id,p.userId,kind,at,duration),
   stmt('UPDATE round_attempt SET state=?,revision=revision+1 WHERE id=?',state,a.id),stmt('UPDATE round SET state=? WHERE id=?',state,a.round_id),
   await auditInsert({seasonId:a.season_id,epochId:a.epoch_id,actorId:p.userId,action:'ROUND_'+kind,targetKind:'ROUND_ATTEMPT',targetId:a.id,priorRevision:a.revision,newRevision:a.revision+1,reasonCode:'JUDGE_MANUAL_COMMAND',at}),
