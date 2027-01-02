@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
+import {mkdtemp,writeFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {createServer} from 'vite';
 import {serve} from '@hono/node-server';
 import puppeteer,{type Page} from 'puppeteer-core';
@@ -14,6 +17,7 @@ test('approved product journey: manager, 24 teams and 48 rounds, separate judges
  const password=randomHex(16),demo=await createDemoRuntime(password),db=demo.db,origin='http://127.0.0.1:15181';
  await seedProductDemo(db,password,new Date(),demo.registration.keys);
  const app=createApp({mode:'local',version:'test',auth:{service:demo.authService,origin,secureCookies:false},registration:demo.registration,robotics:{db,authority:'LOCAL',syntheticOnly:true,requireReadiness:true},evaluation:{db,authority:'LOCAL',syntheticOnly:true},product:{db,authority:'LOCAL',syntheticOnly:true,registrationKeys:demo.registration.keys}});
+ const temp=await mkdtemp(join(tmpdir(),'sncms-private-ui-'));const pdf=join(temp,'fixture.pdf');await writeFile(pdf,'%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n');
  const api=serve({fetch:app.fetch,hostname:'127.0.0.1',port:18795});const vite=await createServer({configFile:false,server:{host:'127.0.0.1',port:15181,strictPort:true,proxy:{'/api':'http://127.0.0.1:18795'}}});let browser;
  try{
   await vite.listen();
@@ -47,10 +51,18 @@ test('approved product journey: manager, 24 teams and 48 rounds, separate judges
   for(const el of await inspector.$$('input[type=number]'))await el.type('299');
   for(const el of await inspector.$$('form select'))await el.select('yes');
   await inspector.click('form button');await inspector.waitForFunction(()=>document.querySelector('.notice')?.textContent?.includes('ناجح'));
+  const delivery=await open('/admin#delivery',390);await login(delivery,'delivery');await delivery.waitForFunction(()=>[...document.querySelectorAll('select option')].some(x=>x.textContent?.includes('S01')));
+  await delivery.evaluate(()=>{const sel=[...document.querySelectorAll('select')][0]!;sel.value=[...sel.options].find(o=>o.textContent?.includes('S01'))!.value;sel.dispatchEvent(new Event('change',{bubbles:true}))});
+  await delivery.waitForSelector('.product-table tbody tr button');await delivery.evaluate(()=>[...document.querySelectorAll('tr')].find(r=>r.textContent?.includes('التقرير البحثي'))?.querySelector('button')?.click());await delivery.waitForSelector('input[type=file]');
+  const upload=await delivery.$('input[type=file]');await upload!.uploadFile(pdf);
+  await delivery.waitForFunction(()=>!!document.querySelector('.evidence-picker a[download]'));
+  await delivery.evaluate(()=>{const check=document.querySelector<HTMLInputElement>('.product-detail input[type=checkbox]');check?.click();[...document.querySelectorAll<HTMLButtonElement>('.product-detail button')].find(b=>b.textContent==='تثبيت نسخة الاستلام')?.click()});
+  await delivery.waitForFunction(()=>[...document.querySelectorAll('.notice')].some(n=>n.textContent?.includes('تم حفظ الإجراء')));
+  assert.ok((await db.query(stmt("SELECT r.id FROM submission_rev r JOIN submission s ON s.id=r.submission_id JOIN private_product_evidence e ON e.file_id=r.file_id WHERE s.kind='RESEARCH_REPORT'"))).length);
   const research=await open('/judge#RESEARCH',390);await login(research,'research');await research.waitForSelector('.product-task');
   assert.equal(await research.$$eval('.product-task',(els:Element[])=>els.length),72);
   assert.equal(await research.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   assert.equal(await judge.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   if(process.env.SNCMS_UI_SCREENSHOT_DIR){await manager.screenshot({path:process.env.SNCMS_UI_SCREENSHOT_DIR+'/accounts.png'});await hall1.screenshot({path:process.env.SNCMS_UI_SCREENSHOT_DIR+'/arena.png'});await board.screenshot({path:process.env.SNCMS_UI_SCREENSHOT_DIR+'/board.png'})}
- }finally{await browser?.close();await vite.close();api.close();db.close()}
+ }finally{await browser?.close();await vite.close();api.close();db.close();await rm(temp,{recursive:true,force:true})}
 });

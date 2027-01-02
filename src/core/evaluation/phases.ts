@@ -27,7 +27,7 @@ export async function researchPartialProjection(db:Database,s:PhaseScope){
  });
  return {projection,source:marks.map(m=>[m.team_id,m.component,m.id,m.score_n,m.score_d]).sort((a,b)=>a.join(':').localeCompare(b.join(':')))};
 }
-export async function recordPhaseAnnouncement(db:Database,p:Principal,s:PhaseScope,phase:Phase,expectedRevision:number,projection:unknown,source:unknown,window:{announcedAt:string;appealUntil:string},authority:'LOCAL'|'CLOUD',now=new Date()){
+export async function recordPhaseAnnouncement(db:Database,p:Principal,s:PhaseScope,phase:Phase,expectedRevision:number,projection:unknown,source:unknown,window:{announcedAt:string;appealUntil:string},authority:'LOCAL'|'CLOUD',now=new Date(),expectedAuditCount?:number){
  if(!await permits(db,p,'publication.approve',{seasonId:s.seasonId,categoryId:s.categoryId},now))throw Error('NOT_FOUND');
  const prior=(await db.query<{revision:number;appeal_until:string;announced_at:string}>(stmt('SELECT revision,appeal_until,announced_at FROM phase_announcement WHERE season_id=? AND category_id=? AND phase=? ORDER BY revision DESC LIMIT 1',s.seasonId,s.categoryId,phase)))[0];
  if((prior?.revision??0)!==expectedRevision)throw Error('PHASE_STALE');
@@ -36,17 +36,18 @@ export async function recordPhaseAnnouncement(db:Database,p:Principal,s:PhaseSco
  const id=crypto.randomUUID(),g=crypto.randomUUID(),at=now.toISOString(),rev=expectedRevision+1,digest=await sha256(JSON.stringify([phase,s,projection,source,window]));
  await db.batch([stmt(`INSERT INTO write_guard(id,ok) SELECT ?,CASE WHEN EXISTS(SELECT 1 FROM category c JOIN season_current_rule cr ON cr.season_id=c.season_id JOIN authority_epoch e ON e.season_id=c.season_id JOIN role_assignment r ON r.season_id=c.season_id AND r.user_id=? JOIN session ss ON ss.id=? AND ss.user_id=r.user_id JOIN user_account u ON u.id=r.user_id
  WHERE c.id=? AND c.season_id=? AND cr.rule_version_id=? AND e.id=? AND e.authority=? AND e.state='ACTIVE' AND r.role_code='SEASON_ADMIN' AND (r.category_id IS NULL OR r.category_id=c.id) AND r.task_id IS NULL AND r.state='ACTIVE' AND (r.valid_until IS NULL OR r.valid_until>?) AND ss.revoked_at IS NULL AND ss.expires_at>? AND u.state='ACTIVE'
- AND COALESCE((SELECT MAX(revision) FROM phase_announcement WHERE season_id=c.season_id AND category_id=c.id AND phase=?),0)=?) THEN 1 ELSE 0 END`,g,p.userId,p.sessionId,s.categoryId,s.seasonId,s.ruleVersionId,s.epochId,authority,at,at,phase,expectedRevision),
+ AND COALESCE((SELECT MAX(revision) FROM phase_announcement WHERE season_id=c.season_id AND category_id=c.id AND phase=?),0)=? AND (? IS NULL OR (SELECT COUNT(*) FROM audit_event WHERE season_id=c.season_id)=?)) THEN 1 ELSE 0 END`,g,p.userId,p.sessionId,s.categoryId,s.seasonId,s.ruleVersionId,s.epochId,authority,at,at,phase,expectedRevision,expectedAuditCount??null,expectedAuditCount??null),
  stmt('INSERT INTO phase_announcement(id,season_id,category_id,rule_version_id,phase,revision,input_digest,projection_json,announced_at,appeal_until,epoch_id,approver_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',id,s.seasonId,s.categoryId,s.ruleVersionId,phase,rev,digest,JSON.stringify(projection),window.announcedAt,window.appealUntil,s.epochId,p.userId,at),
  await auditInsert({seasonId:s.seasonId,epochId:s.epochId,actorId:p.userId,action:'PHASE_ANNOUNCEMENT',targetKind:'CATEGORY',targetId:s.categoryId,priorRevision:expectedRevision,newRevision:rev,reasonCode:phase,at}),stmt('DELETE FROM write_guard WHERE id=?',g)]);
  return {id,revision:rev,digest,phase,...window};
 }
 /** Internal synthetic release record; never transmits to the actual public site. */
 export async function stageResearchPartial(db:Database,p:Principal,s:PhaseScope,expectedRevision:number,authority:'LOCAL'|'CLOUD',now=new Date()){
+ const audit=(await db.query<{n:number}>(stmt('SELECT COUNT(*) n FROM audit_event WHERE season_id=?',s.seasonId)))[0]!.n;
  const start=await phaseMilestone(db,s,'DAY1_START'),end=await phaseMilestone(db,s,'DAY1_END');
  const window=researchAnnouncementWindow(start,end,now.toISOString());
  const data=await researchPartialProjection(db,s);
- return recordPhaseAnnouncement(db,p,s,'RESEARCH_PARTIAL',expectedRevision,data.projection,data.source,window,authority,now);
+ return recordPhaseAnnouncement(db,p,s,'RESEARCH_PARTIAL',expectedRevision,data.projection,data.source,window,authority,now,audit);
 }
 export async function readPhaseProjection(db:Database,phaseId:string){
  const r=(await db.query<{phase:Phase;projection_json:string;announced_at:string;appeal_until:string;revision:number}>(stmt('SELECT phase,projection_json,announced_at,appeal_until,revision FROM phase_announcement WHERE id=?',phaseId)))[0];
@@ -72,7 +73,8 @@ export async function socialCountProjection(db:Database,s:PhaseScope){
  return {projection,source:source.map(r=>[r.team_id,r.kind,r.rev_id]).sort((a,b)=>a.join(':').localeCompare(b.join(':'))),unverified:rows.filter(r=>r.source_provenance==='UNVERIFIED'||r.deadline_status==='REVIEW_REQUIRED'||r.deadline_status===null).length};
 }
 export async function stageSocialCount(db:Database,p:Principal,s:PhaseScope,expectedRevision:number,authority:'LOCAL'|'CLOUD',now=new Date()){
+ const audit=(await db.query<{n:number}>(stmt('SELECT COUNT(*) n FROM audit_event WHERE season_id=?',s.seasonId)))[0]!.n;
  const start=await phaseMilestone(db,s,'DAY2_START'),end=await phaseMilestone(db,s,'DAY2_END'),configured=await phaseMilestone(db,s,'DAY2_COUNT_WINDOW_END');
- const window=socialAnnouncementWindow(start,end,now.toISOString(),configured);
- const data=await socialCountProjection(db,s);return recordPhaseAnnouncement(db,p,s,'SOCIAL_COUNT',expectedRevision,data.projection,data.source,window,authority,now);
+ const w=socialAnnouncementWindow(start,end,now.toISOString(),configured),prior=(await db.query<{appeal_until:string}>(stmt("SELECT appeal_until FROM phase_announcement WHERE season_id=? AND category_id=? AND phase='SOCIAL_COUNT' ORDER BY revision DESC LIMIT 1",s.seasonId,s.categoryId)))[0],window={...w,appealUntil:prior?.appeal_until??w.appealUntil};
+ const data=await socialCountProjection(db,s);return recordPhaseAnnouncement(db,p,s,'SOCIAL_COUNT',expectedRevision,data.projection,data.source,window,authority,now,audit);
 }

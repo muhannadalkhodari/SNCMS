@@ -27,18 +27,19 @@ function writeScopeGuard(r:Stored,principal:Principal,epochId:string,now:string,
   return {check,finish:stmt('DELETE FROM write_guard WHERE id=?',id)};
 }
 /** Review-only API helper for trusted verified evidence; never accept assertions from the browser as proof. */
-export async function reviewRoster(db:Database,keys:ImportKeys,principal:Principal,input:{submissionId:string;expectedTeamRevision:number;epochId:string;evidence:VerifiedEvidence},now=new Date()){
+export async function reviewRoster(db:Database,keys:ImportKeys,principal:Principal,input:{submissionId:string;expectedTeamRevision:number;epochId:string;evidence:VerifiedEvidence;fileId?:string},now=new Date()){
   const r=await load(db,input.submissionId);
   if(!r||!await permits(db,principal,'registration.review',{seasonId:r.season_id,categoryId:r.category_id},now))throw Error('NOT_FOUND');
   if(!r.age_ref_date||!r.rule_version_id)throw Error('RULE_REVIEW_REQUIRED');
   if(['REJECTED','WITHDRAWN'].includes(r.registration_status)||r.roster_status==='LOCKED'||r.submission_state!=='SUBMITTED'||r.revision!==input.expectedTeamRevision)throw Error('STALE_ROSTER');
+  if(input.fileId&&!(await db.query(stmt("SELECT file_id FROM private_product_evidence WHERE file_id=? AND season_id=? AND team_id=? AND purpose='ROSTER'",input.fileId,r.season_id,r.team_id))).length)throw Error('EVIDENCE_REQUIRED');
   const data=await decryptPayload(keys,[r.season_id,r.source_key,r.identity_key,r.fingerprint].join(':'),r.encrypted_payload) as RosterPayload;
   const assessment=assessRoster(data,{category:r.category_code,ageRefDate:r.age_ref_date,minRoster:r.min_roster,maxRoster:r.max_roster},input.evidence);
   const at=now.toISOString(),reviewId=crypto.randomUUID(),revision=r.revision+1;
   const g=writeScopeGuard(r,principal,input.epochId,at,'SEASON_ADMIN',r.revision);
   const audit=await auditInsert({seasonId:r.season_id,epochId:input.epochId,actorId:principal.userId,action:'ROSTER_REVIEW',targetKind:'TEAM',targetId:r.team_id,priorRevision:r.revision,newRevision:revision,reasonCode:assessment.status,at});
   await db.batch([g.check,stmt('INSERT INTO roster_review(id,season_id,team_id,submission_id,revision,decision,reason_codes,reviewer_id,rule_version_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)',reviewId,r.season_id,r.team_id,r.submission_id,revision,assessment.status,JSON.stringify(assessment.reasons),principal.userId,r.rule_version_id,at),
-    stmt("UPDATE team SET roster_status='REVIEW',revision=? WHERE id=? AND season_id=? AND revision=?",revision,r.team_id,r.season_id,r.revision),audit,g.finish]);
+    ...(input.fileId?[stmt('INSERT INTO roster_review_evidence VALUES(?,?)',reviewId,input.fileId)]:[]),stmt("UPDATE team SET roster_status='REVIEW',revision=? WHERE id=? AND season_id=? AND revision=?",revision,r.team_id,r.season_id,r.revision),audit,g.finish]);
   return {reviewId,teamRevision:revision,...assessment};
 }
 /** Explicit lock by an authorized reviewer of the very latest eligible review.

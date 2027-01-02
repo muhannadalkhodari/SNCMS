@@ -8,7 +8,7 @@ import {previewForm1,stageForm1,type Form1Config,type Snapshot} from './form1.ts
 import {previewForm2,stageForm2,type Form2Config} from './form2.ts';
 import {recordPayment,recordManualContact,type PaymentStatus,type ContactKind} from './payment.ts';
 import {keyedDigest,type ImportKeys} from './crypto.ts';
-export interface RegistrationRuntime { db:Database;keys:ImportKeys;form1:Form1Config;form2:Form2Config;syntheticOnly:true }
+export interface RegistrationRuntime { db:Database;keys:ImportKeys;form1:Form1Config;form2:Form2Config;syntheticOnly:true;requirePrivateReceipt?:boolean }
 /** Explicitly synthetic development runtime; no authentic Google data or production import through this route. */
 export function registrationRoutes(auth:AuthOptions,runtime:RegistrationRuntime){
  const app=new Hono();
@@ -49,6 +49,7 @@ export function registrationRoutes(auth:AuthOptions,runtime:RegistrationRuntime)
   if(typeof b.epochId!=='string')return c.json({error:'INVALID_REQUEST'},400);
   try{
     if(action==='payment'){
+     if(runtime.requirePrivateReceipt&&b.status==='CONFIRMED')return c.json({error:'USE_PRODUCT_RECEIPT'},409);
      if(typeof b.expectedRevision!=='number'||!Number.isSafeInteger(b.expectedRevision)||typeof b.status!=='string'||typeof b.reasonCode!=='string'||(b.amountMinor!==null&&typeof b.amountMinor!=='number')||(b.currency!==null&&typeof b.currency!=='string')||(b.evidenceRef!==null&&typeof b.evidenceRef!=='string'))return c.json({error:'INVALID_REQUEST'},400);
      return c.json(await recordPayment(runtime.db,p,{teamId,epochId:b.epochId,expectedRevision:b.expectedRevision,status:b.status as PaymentStatus,amountMinor:b.amountMinor as number|null,currency:b.currency as string|null,evidenceRef:b.evidenceRef as string|null,reasonCode:b.reasonCode}));
     }

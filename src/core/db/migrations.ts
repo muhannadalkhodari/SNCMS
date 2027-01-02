@@ -805,6 +805,38 @@ export const migrations: readonly Migration[] = [{
  ) STRICT`
  ],
  down:['DROP TABLE staff_profile']
+},{
+ version:38,name:'private-product-evidence',
+ up:[
+ `CREATE TABLE private_product_evidence (
+    file_id TEXT PRIMARY KEY REFERENCES file_ref(id), season_id TEXT NOT NULL REFERENCES season(id),
+    team_id TEXT NOT NULL REFERENCES team(id), purpose TEXT NOT NULL CHECK(purpose IN('ROSTER','CONSENT','RECEIPT','DELIVERY','APPEAL','APPEAL_DECISION')),
+    encrypted_pdf TEXT NOT NULL, actor_id TEXT NOT NULL REFERENCES user_account(id), created_at TEXT NOT NULL
+ ) STRICT`,
+ `CREATE INDEX product_evidence_team ON private_product_evidence(season_id,team_id,purpose)`,
+ `CREATE TABLE roster_review_evidence (
+    review_id TEXT PRIMARY KEY REFERENCES roster_review(id), file_id TEXT NOT NULL REFERENCES private_product_evidence(file_id)
+ ) STRICT`,
+ `CREATE TRIGGER private_product_evidence_immutable BEFORE UPDATE ON private_product_evidence BEGIN SELECT RAISE(ABORT,'IMMUTABLE_EVIDENCE'); END`,
+ `CREATE TRIGGER roster_review_evidence_immutable BEFORE UPDATE ON roster_review_evidence BEGIN SELECT RAISE(ABORT,'IMMUTABLE_EVIDENCE'); END`
+ ],
+ down:['DROP TABLE roster_review_evidence','DROP TABLE private_product_evidence']
+},{
+ version:39,name:'product-schedule-draft-revisions',
+ up:[
+ `CREATE TABLE product_schedule_draft (
+  proposal_id TEXT PRIMARY KEY REFERENCES schedule_proposal(id), season_id TEXT NOT NULL REFERENCES season(id),
+  revision INTEGER NOT NULL CHECK(revision>0), roster_digest TEXT NOT NULL, rest_ms INTEGER NOT NULL CHECK(rest_ms>=0),
+  unresolved_count INTEGER NOT NULL, unpaired_count INTEGER NOT NULL, windows_json TEXT NOT NULL CHECK(json_valid(windows_json)),
+  actor_id TEXT NOT NULL REFERENCES user_account(id), created_at TEXT NOT NULL
+ ) STRICT`,
+ `CREATE TABLE product_schedule_edit (
+  id TEXT PRIMARY KEY, proposal_id TEXT NOT NULL REFERENCES product_schedule_draft(proposal_id), round_id TEXT NOT NULL REFERENCES round(id),
+  revision INTEGER NOT NULL, previous_resource TEXT NOT NULL, previous_start TEXT NOT NULL, previous_end TEXT NOT NULL,
+  next_resource TEXT NOT NULL, next_start TEXT NOT NULL, next_end TEXT NOT NULL, actor_id TEXT NOT NULL REFERENCES user_account(id), created_at TEXT NOT NULL
+ ) STRICT`
+ ],
+ down:['DROP TABLE product_schedule_edit','DROP TABLE product_schedule_draft']
 }];
 const ledger = `CREATE TABLE IF NOT EXISTS schema_migration (
   version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL
