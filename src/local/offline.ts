@@ -48,8 +48,11 @@ export async function startOffline(config:OfflineConfig){
  try{
   if(!existsSync(marker))writeFileSync(marker,'SNCMS SYNTHETIC ONLY\n',{flag:'wx',mode:0o600});
   db=new SqliteDatabase(dbPath);await migrate(db);
+  const productSecretPath=join(dir,'product-registration-key');
+  if(config.productDemo&&!existsSync(productSecretPath))writeFileSync(productSecretPath,crypto.getRandomValues(new Uint8Array(32)),{flag:'wx',mode:0o600});
+  const productRegistration=config.productDemo?await demoRegistrationRuntime(db,Uint8Array.from(readFileSync(productSecretPath))):undefined;
   const users=(await db.query<{n:number}>(stmt('SELECT COUNT(*) n FROM user_account')))[0]!.n;
-  if(!users){if(!config.initialDemoPassword||config.initialDemoPassword.length<16)throw Error('INITIAL_DEMO_PASSWORD_REQUIRED');if(config.productDemo){await initializeDemo(db,config.initialDemoPassword);await seedProductDemo(db,config.initialDemoPassword);writeFileSync(productMarker,'SNCMS PRODUCT DEMO\n',{flag:'wx',mode:0o600})}else await seedSyntheticRound(db,config.initialDemoPassword);}
+  if(!users){if(!config.initialDemoPassword||config.initialDemoPassword.length<16)throw Error('INITIAL_DEMO_PASSWORD_REQUIRED');if(config.productDemo){await initializeDemo(db,config.initialDemoPassword);await seedProductDemo(db,config.initialDemoPassword,new Date(),productRegistration?.keys);writeFileSync(productMarker,'SNCMS PRODUCT DEMO\n',{flag:'wx',mode:0o600})}else await seedSyntheticRound(db,config.initialDemoPassword);}
   if(Boolean(config.backupDir)!==Boolean(config.backupKeyPath))throw Error('BACKUP_CONFIG_REQUIRED');
   if(config.backupDir&&config.backupKeyPath){const backupKey=readFileSync(config.backupKeyPath);schedule=startBackupSchedule(db,config.backupDir,backupKey,180_000,result=>{console.log(result.ok?'Encrypted local backup completed':'Encrypted local backup FAILED');});}
   if(Boolean(config.paperDir)!==Boolean(config.paperKeyPath))throw Error('PAPER_CONFIG_REQUIRED');
@@ -57,10 +60,7 @@ export async function startOffline(config:OfflineConfig){
   const derivePaper=(label:string)=>createHash('sha256').update(label).update(paperMaster!).digest();
   const paper=config.paperDir&&paperMaster?{db,authority:'LOCAL' as const,syntheticOnly:true as const,key:await crypto.subtle.importKey('raw',derivePaper('SNCMS-PAPER-QR') as Uint8Array<ArrayBuffer>,{name:'HMAC',hash:'SHA-256'},false,['sign','verify']),originals:createPaperOriginals(config.paperDir,derivePaper('SNCMS-PAPER-ORIGINAL'))}:undefined;
   const authOptions={service:new AuthService(db),origin:origin.origin,secureCookies:true};
-  const productSecretPath=join(dir,'product-registration-key');
-  if(config.productDemo&&!existsSync(productSecretPath))writeFileSync(productSecretPath,crypto.getRandomValues(new Uint8Array(32)),{flag:'wx',mode:0o600});
-  const productRegistration=config.productDemo?await demoRegistrationRuntime(db,Uint8Array.from(readFileSync(productSecretPath))):undefined;
-  const app=createApp({mode:'local',version:'0.1.0',auth:authOptions,...(productRegistration?{product:{db,authority:'LOCAL' as const,syntheticOnly:true as const},registration:productRegistration}:{}),robotics:{db,authority:'LOCAL',syntheticOnly:true},evaluation:{db,authority:'LOCAL',syntheticOnly:true}});if(paper)app.route('/api/v1/paper',paperRoutes(authOptions,paper));const volunteerKeys=config.volunteerKeyPath?await deriveImportKeys(readFileSync(config.volunteerKeyPath)):undefined;if(volunteerKeys)app.route('/api/v1/volunteer',volunteerRoutes(authOptions,db,volunteerKeys,true));if(config.registrationKeyPath)app.route('/api/v1/certificates',certificateRoutes(authOptions,db,{roster:await deriveImportKeys(readFileSync(config.registrationKeyPath)),...(volunteerKeys?{volunteer:volunteerKeys}:{})},true));
+  const app=createApp({mode:'local',version:'0.1.0',auth:authOptions,...(productRegistration?{product:{db,authority:'LOCAL' as const,syntheticOnly:true as const,registrationKeys:productRegistration.keys},registration:productRegistration}:{}),robotics:{db,authority:'LOCAL',syntheticOnly:true},evaluation:{db,authority:'LOCAL',syntheticOnly:true}});if(paper)app.route('/api/v1/paper',paperRoutes(authOptions,paper));const volunteerKeys=config.volunteerKeyPath?await deriveImportKeys(readFileSync(config.volunteerKeyPath)):undefined;if(volunteerKeys)app.route('/api/v1/volunteer',volunteerRoutes(authOptions,db,volunteerKeys,true));if(config.registrationKeyPath)app.route('/api/v1/certificates',certificateRoutes(authOptions,db,{roster:await deriveImportKeys(readFileSync(config.registrationKeyPath)),...(volunteerKeys?{volunteer:volunteerKeys}:{})},true));
   const fetch=async(request:Request)=>{
    const url=new URL(request.url);if(url.host!==origin.host)return new Response('Invalid host',{status:421});
    if(url.pathname.startsWith('/api/'))return app.fetch(request);

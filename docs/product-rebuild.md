@@ -16,3 +16,10 @@ Scope: synthetic development only; no official deployment or real registration r
 2. Real landing/dashboard, teams, personnel, account role administration and operational navigation; actual API and search/filter/detail/access (UX-01–04, T010–013/T019–022/T025/T039).
 3. Schedule grouping and mobile judging (UX-05, T032–034), research/social separately (T040/T043/T044), appeals, results, paper and archive (UX-06–12, T056–059); retest offline, handoff and public leakage.
 4. Synthetic cloud/LAN test delivery and physical acceptance (T060). Do not claim Done on a screen or unit test alone.
+
+### Second implementation checkpoint
+- Reception loads locked teams by name and category, verifies attendance and consent originals per named member. Only authorized reception personnel can mutate; recorded attendance is revisioned and event-day constrained. Missing eligibility remains a visible blocker, not an automatic exclusion. 12 fictional locked rosters with encrypted member names, 12 additional teams without locked roster.
+- Technical inspector task card shows team, folded envelope dimensions, wireless and safety observations. The server derives the limit from the approved rule configuration; 300 mm passes and 301 mm fails in regression. No client-supplied rule identifier or limit.
+- Team detail exposes only role-authorized current roster name/institution/grade, latest receipt, submission statuses, inspection and approved evaluation results; no unneeded birthdates, contacts or raw ciphertext.
+- Import wizard accepts CSV without formula evaluation, retains leading zeroes and quoted line breaks, with legacy JSON for controlled synthetic testing.
+- Remaining: real file/evidence management, Form 2 review/lock operator workflow, delivery/submissions, approval and staffing workflows, comprehensive prerequisite gate, overall results/appeals, paper/skills/certificate integration, cloud and physical LAN acceptance. The fixture's planned robotics matches are not real eligibility decisions.
