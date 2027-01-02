@@ -11,7 +11,8 @@ import {readEffectiveRoundScore} from '../robotics/approval.ts';
 import type {CountedResult} from '../robotics/ranking.ts';
 import type {RobotCategory} from '../robotics/animals.ts';
 import {overallMetrics,type OverallInput} from './overall.ts';
-import {computeCategory,type CommitteeAllocation} from './awards.ts';
+import {buildRankings,allocateCategory,type CommitteeAllocation} from './awards.ts';
+import {committeeGroups,applyCommitteeOrders,approvedCommittee,committeeAllocationChoice} from './committee.ts';
 import {display,fromExact,type Exact} from '../evaluation/exact.ts';
 type Authority='LOCAL'|'CLOUD';
 type Scope=PhaseScope;
@@ -56,13 +57,21 @@ export async function collectResults(db:Database,s:Scope,authority:Authority,now
   inputs.push(input);manifest.push({team:t,engineering,slots,marks,r,p,social,conduct,results});
  }
  const tieBreak=await resolveTieBreaks(db,s,c.code,inputs.filter(t=>t.conduct==='ELIGIBLE').map(t=>t.robotics));for(const input of inputs){const order=tieBreak.orders.get(input.teamId);if(order!==undefined)input.robotics={...input.robotics,tieBreakOrder:order}}
- const computed=computeCategory(c.code,inputs,config.lateDaysPolicy??null,config.committeeAllocation??null);reviews.push(...computed.allocation.review);
+ const baseRankings=buildRankings(c.code,inputs,config.lateDaysPolicy??null),groups=committeeGroups(baseRankings);
+ const rawSource={scope:s,ruleDigest:c.source_digest,closed,end,pending,phases,roundAnnouncements,tieBreakEvidence:tieBreak.evidence,manifest};
+ const tieBasis=await sha256(JSON.stringify(rawSource)),tieDecision=await approvedCommittee(db,s,'TIES',tieBasis);
+ const decisionReady=reviews.length===0&&!Object.values(baseRankings).some(rows=>rows.some(r=>r.unresolved&&r.reason!=='COMMITTEE_TIE_REQUIRED'));
+ const rankings=tieDecision&&groups.length&&decisionReady?applyCommitteeOrders(baseRankings,groups,tieDecision.payload):baseRankings,candidates=rankings.OVERALL.filter(t=>t.eligible&&t.reason!=='COMMITTEE_DISQUALIFIED').map(t=>t.teamId);
+ const allocationBasis=await sha256(JSON.stringify([tieBasis,tieDecision?.id??null,rankings])),allocationDecision=await approvedCommittee(db,s,'ALLOCATION',allocationBasis);
+ const readyAllocation=decisionReady&&!Object.values(rankings).some(rows=>rows.some(r=>r.unresolved)),baseAllocation=allocateCategory(c.code,rankings,candidates,config.committeeAllocation??null);
+ const allocation=allocationDecision&&readyAllocation?committeeAllocationChoice(c.code,rankings,candidates,allocationDecision.payload,allocationDecision.id).result:baseAllocation;
+ const computed={rankings,allocation};reviews.push(...allocation.review);
  const names=new Map(teams.map(t=>[t.id,{teamCode:t.team_code,teamName:t.team_name}]));
  const fmt=(v:Exact|null)=>v?display(fromExact(v)):null;
  const projection={category:c.code,teams:inputs.map(input=>{const m=overallMetrics(c.code,input,config.lateDaysPolicy??null);const ranks=Object.fromEntries(Object.entries(computed.rankings).map(([track,rows])=>[track,rows.find(t=>t.teamId===input.teamId)?.rank??null]));return {...names.get(input.teamId)!,robotics:fmt(m.robotics),research:fmt(m.research),social:fmt(m.social),overall:m.display,complete:m.complete,ranks};}),awards:computed.allocation.awards.map(a=>({track:a.track,place:a.place,...names.get(a.teamId)!})),camp:computed.allocation.seats.map(a=>({basis:a.basis,...names.get(a.teamId)!}))};
- const source={scope:s,ruleDigest:c.source_digest,closed,end,pending,phases,roundAnnouncements,tieBreakEvidence:tieBreak.evidence,manifest,allocation:computed.allocation,rankings:computed.rankings},digest=await sha256(JSON.stringify(source)),after=await auditCount(db,s);
+ const source={...rawSource,committee:{ties:tieDecision?.id??null,allocation:allocationDecision?.id??null},allocation:computed.allocation,rankings:computed.rankings},digest=await sha256(JSON.stringify(source)),after=await auditCount(db,s);
  if(before!==after)throw Error('RESULT_INPUT_CHANGED');
- return {digest,projection,manifest:source,review:[...new Set(reviews)].sort(),auditCount:after};
+ return {digest,projection,manifest:source,review:[...new Set(reviews)].sort(),auditCount:after,committee:{category:c.code,groups,baseRankings,rankings,candidates,tieBasis,allocationBasis,tieDecision,allocationDecision,canProposeTies:decisionReady&&groups.length>0&&!tieDecision,canProposeAllocation:readyAllocation&&!allocationDecision&&!config.committeeAllocation,baseAllocation}};
 }
 async function guard(db:Database,p:Principal,s:Scope,authority:Authority,role:'RESULTS'|'SEASON_ADMIN',at:string,count:number,revision:number){
  if(!await permits(db,p,role==='RESULTS'?'result.compute':'result.approve',{seasonId:s.seasonId,categoryId:s.categoryId},new Date(at)))throw Error('NOT_FOUND');

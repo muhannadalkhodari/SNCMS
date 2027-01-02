@@ -43,12 +43,12 @@ function summary(t:SocialRankingInput,policy:LateDaysPolicy|null){
  return {teamId:t.teamId,total,onTime,complete,days};
 }
 export function rankSocial(teams:readonly SocialRankingInput[],policy:LateDaysPolicy|null){
- if(new Set(teams.map(t=>t.teamId)).size!==teams.length)throw Error('TEAM_DUPLICATE');const all=teams.map(t=>summary(t,policy)),out:({teamId:string;total:Exact|null;onTime:number;complete:boolean;days:number|null;rank:number|null;reason:string|null})[]=[];
+ if(new Set(teams.map(t=>t.teamId)).size!==teams.length)throw Error('TEAM_DUPLICATE');const all=teams.map(t=>summary(t,policy)),out:({teamId:string;total:Exact|null;onTime:number;complete:boolean;days:number|null;rank:number|null;tieStart?:number;reason:string|null})[]=[];
  const ranked=all.filter(t=>t.total!==null).sort((a,b)=>compare(fromExact(b.total!),fromExact(a.total!))||b.onTime-a.onTime);
  let rank=1;
  for(let i=0;i<ranked.length;){const a=ranked[i]!;let j=i+1;while(j<ranked.length&&compare(fromExact(ranked[j]!.total!),fromExact(a.total!))===0&&ranked[j]!.onTime===a.onTime)j++;
   const g=ranked.slice(i,j);if(g.length>1&&g.some(t=>t.days===null)){out.push(...g.map(t=>({...t,rank:null,reason:'LATE_DAYS_POLICY_REQUIRED'})));rank+=g.length;}
-  else {g.sort((x,y)=>(x.days??0)-(y.days??0)||x.teamId.localeCompare(y.teamId));for(let k=0;k<g.length;){let l=k+1;while(l<g.length&&g[l]!.days===g[k]!.days)l++;const tied=l-k>1;out.push(...g.slice(k,l).map(t=>({...t,rank:tied?null:rank,reason:tied?'COMMITTEE_TIE_REQUIRED':null})));rank+=l-k;k=l}}
+  else {g.sort((x,y)=>(x.days??0)-(y.days??0)||x.teamId.localeCompare(y.teamId));for(let k=0;k<g.length;){let l=k+1;while(l<g.length&&g[l]!.days===g[k]!.days)l++;const tied=l-k>1;out.push(...g.slice(k,l).map(t=>({...t,rank:tied?null:rank,...(tied?{tieStart:rank}:{}),reason:tied?'COMMITTEE_TIE_REQUIRED':null})));rank+=l-k;k=l}}
   i=j;
  }
  out.push(...all.filter(t=>t.total===null).map(t=>({...t,rank:null,reason:'EVALUATION_REVIEW_REQUIRED'})));return out;

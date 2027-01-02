@@ -22,7 +22,7 @@ export function overallMetrics(category:RobotCategory,team:OverallInput,latePoli
  const total=normalized&&q.total&&s.total?weightedOverall(normalized,q.total,s.total):null;
  return {teamId:team.teamId,robotics:normalized,research:q.total,social:s.total,total,display:total?display(fromExact(total)):null,complete:r.complete&&q.complete&&s.complete,conduct:team.conduct,roboticsMetrics:r,researchMetrics:q,socialMetrics:s};
 }
-export interface RankedOverall extends OverallMetric{rank:number|null;status:'RANKED'|'REVIEW_REQUIRED'|'INCOMPLETE'|'DISQUALIFIED';reason:string|null}
+export interface RankedOverall extends OverallMetric{rank:number|null;tieStart?:number;status:'RANKED'|'REVIEW_REQUIRED'|'INCOMPLETE'|'DISQUALIFIED';reason:string|null}
 const trackOrder:readonly Track[]=['robotics','research','social'];
 export function compareOverall(a:OverallMetric,b:OverallMetric){
  if(!a.total||!b.total)throw Error('UNRESOLVED_TOTAL');
@@ -31,12 +31,12 @@ export function compareOverall(a:OverallMetric,b:OverallMetric){
 export function rankOverall(category:RobotCategory,teams:readonly OverallInput[],latePolicy:LateDaysPolicy|null){
  if(new Set(teams.map(x=>x.teamId)).size!==teams.length)throw Error('TEAM_DUPLICATE');
  const all=teams.map(t=>overallMetrics(category,t,latePolicy)),ranked=all.filter(r=>r.total&&r.complete&&r.conduct==='ELIGIBLE').sort(compareOverall),out:RankedOverall[]=[];
- for(let i=0;i<ranked.length;){let j=i+1;while(j<ranked.length&&compareOverall(ranked[i]!,ranked[j]!)===0)j++;const tied=j>i+1;out.push(...ranked.slice(i,j).map(r=>({...r,rank:tied?null:i+1,status:tied?'REVIEW_REQUIRED' as const:'RANKED' as const,reason:tied?'COMMITTEE_TIE_REQUIRED':null})));i=j;}
+ for(let i=0;i<ranked.length;){let j=i+1;while(j<ranked.length&&compareOverall(ranked[i]!,ranked[j]!)===0)j++;const tied=j>i+1;out.push(...ranked.slice(i,j).map(r=>({...r,rank:tied?null:i+1,...(tied?{tieStart:i+1}:{}),status:tied?'REVIEW_REQUIRED' as const:'RANKED' as const,reason:tied?'COMMITTEE_TIE_REQUIRED':null})));i=j;}
  out.push(...all.filter(r=>!ranked.includes(r)).map(r=>({...r,rank:null,status:r.conduct==='DISQUALIFIED'?'DISQUALIFIED' as const:r.conduct==='REVIEW_REQUIRED'||!r.total?'REVIEW_REQUIRED' as const:'INCOMPLETE' as const,reason:r.conduct==='DISQUALIFIED'?'COMMITTEE_DISQUALIFIED':r.conduct==='REVIEW_REQUIRED'?'CONDUCT_REVIEW_REQUIRED':!r.total?'MISSING_APPROVAL':'COMPLETION_REQUIRED'})));
  return out;
 }
-export function rankResearch(teams:readonly ResearchInput[]){
- if(new Set(teams.map(t=>t.teamId)).size!==teams.length)throw Error('TEAM_DUPLICATE');const all=teams.map(t=>({teamId:t.teamId,...researchMetrics(t)})),ranked=all.filter(t=>t.complete&&t.total&&t.discussion).sort((a,b)=>compare(fromExact(b.total!),fromExact(a.total!))||compare(fromExact(b.discussion!),fromExact(a.discussion!)));const rows:Array<(typeof all)[number]&{rank:number|null;reason:string|null}>=[];
- for(let i=0;i<ranked.length;){let j=i+1;while(j<ranked.length&&compare(fromExact(ranked[i]!.total!),fromExact(ranked[j]!.total!))===0&&compare(fromExact(ranked[i]!.discussion!),fromExact(ranked[j]!.discussion!))===0)j++;rows.push(...ranked.slice(i,j).map(t=>({...t,rank:j===i+1?i+1:null,reason:j===i+1?null:'COMMITTEE_TIE_REQUIRED'})));i=j;}
+export function rankResearch(teams:readonly ResearchInput[]):Array<ReturnType<typeof researchMetrics>&{teamId:string;rank:number|null;tieStart?:number;reason:string|null}>{
+ if(new Set(teams.map(t=>t.teamId)).size!==teams.length)throw Error('TEAM_DUPLICATE');const all=teams.map(t=>({teamId:t.teamId,...researchMetrics(t)})),ranked=all.filter(t=>t.complete&&t.total&&t.discussion).sort((a,b)=>compare(fromExact(b.total!),fromExact(a.total!))||compare(fromExact(b.discussion!),fromExact(a.discussion!)));const rows:Array<(typeof all)[number]&{rank:number|null;tieStart?:number;reason:string|null}>=[];
+ for(let i=0;i<ranked.length;){let j=i+1;while(j<ranked.length&&compare(fromExact(ranked[i]!.total!),fromExact(ranked[j]!.total!))===0&&compare(fromExact(ranked[i]!.discussion!),fromExact(ranked[j]!.discussion!))===0)j++;rows.push(...ranked.slice(i,j).map(t=>({...t,rank:j===i+1?i+1:null,...(j>i+1?{tieStart:i+1}:{}),reason:j===i+1?null:'COMMITTEE_TIE_REQUIRED'})));i=j;}
  return [...rows,...all.filter(t=>!ranked.includes(t)).map(t=>({...t,rank:null,reason:t.total?'COMPLETION_REQUIRED':'MISSING_APPROVAL'}))];
 }

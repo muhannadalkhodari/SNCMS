@@ -68,3 +68,20 @@ test('standalone product package persists synthetic active season, encrypted ros
   const keyPath=join(root,'data','product-registration-key');await rm(keyPath);child=boot();await assert.rejects(ready(child),/PRODUCT_KEY_REQUIRED_FOR_EXISTING_DB/);child=undefined;
  }finally{await stop(child);await rm(root,{recursive:true,force:true})}
 });
+
+test('LAN launcher generates only a private local temporary CA and starts the packaged product with trusted TLS',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'sncms-launcher-'));let child:ChildProcess|undefined;
+ try{
+  execFileSync(process.execPath,['node_modules/vite/bin/vite.js','build'],{cwd:process.cwd(),stdio:'ignore'});execFileSync(process.execPath,['scripts/package-offline.mjs'],{cwd:process.cwd(),stdio:'ignore'});await cp(resolve('dist/offline'),join(root,'package'),{recursive:true});
+  const state=join(root,'private'),port=await freePort(),args=[join(root,'package','start-lan-test.mjs'),'--ip','127.0.0.1','--port',String(port),'--state-dir',state];
+  const output=execFileSync(process.execPath,[...args,'--prepare-only'],{encoding:'utf8'});assert.match(output,/SHA-256 fingerprint/);
+  const tls=join(state,'tls-127-0-0-1'),ca=await readFile(join(tls,'sncms-test-ca.crt'));
+  await assert.rejects(stat(join(tls,'temporary-ca.key')),/ENOENT/);assert.equal((await readFile(join(state,'backup-key.bin'))).length,32);
+  const origin='https://127.0.0.1:'+port,pw=randomHex(16),env={...process.env,SNCMS_DEMO_PASSWORD:pw,HTTP_PROXY:'http://127.0.0.1:1',HTTPS_PROXY:'http://127.0.0.1:1',NO_PROXY:'127.0.0.1'};
+  child=spawn(process.execPath,args,{cwd:join(root,'package'),env,stdio:['ignore','pipe','pipe']});await ready(child);
+  await assert.rejects(https(origin,'/api/v1/health',undefined),/certificate/i);assert.equal((await https(origin,'/api/v1/health',ca)).status,200);
+  const auth=await https(origin,'/api/v1/auth/login',ca,{method:'POST',body:{login:'demo.manager',password:pw}});assert.equal(auth.status,200);
+  assert.equal((await https(origin,'/display/schedule',ca)).status,200);
+  await stop(child);child=undefined;await assert.rejects(stat(join(state,'data','server.lock')),/ENOENT/);
+ }finally{await stop(child);await rm(root,{recursive:true,force:true})}
+});

@@ -4,7 +4,7 @@ import {rankSocial,type LateDaysPolicy} from '../evaluation/social-result.ts';
 import {rankOverall,rankResearch,type OverallInput} from './overall.ts';
 export const tracks=['OVERALL','ROBOTICS','RESEARCH','SOCIAL'] as const;
 export type Track=typeof tracks[number];
-export type RankEntry={teamId:string;rank:number|null;eligible:boolean;unresolved:boolean;reason:string|null};
+export type RankEntry={teamId:string;rank:number|null;tieStart?:number;eligible:boolean;unresolved:boolean;reason:string|null};
 export type Rankings=Record<Track,RankEntry[]>;
 export type Award={track:Track;place:number;teamId:string};
 export type Seat={teamId:string;basis:Track|'EXCELLENCE'|'COMMITTEE_EXTRA';decisionRef?:string};
@@ -12,10 +12,10 @@ export interface CommitteeAllocation{shortageAccepted?:boolean;awardShortagesAcc
 export function buildRankings(category:RobotCategory,teams:readonly OverallInput[],policy:LateDaysPolicy|null):Rankings{
  const eligible=teams.filter(t=>t.conduct==='ELIGIBLE'),excluded=teams.filter(t=>t.conduct!=='ELIGIBLE').map(t=>({teamId:t.teamId,rank:null,eligible:false,unresolved:t.conduct==='REVIEW_REQUIRED',reason:t.conduct==='REVIEW_REQUIRED'?'CONDUCT_REVIEW_REQUIRED':'COMMITTEE_DISQUALIFIED'}));
  const rows:Rankings={
- OVERALL:rankOverall(category,eligible,policy).map(t=>({teamId:t.teamId,rank:t.rank,eligible:t.complete,unresolved:t.status==='REVIEW_REQUIRED',reason:t.reason})),
+ OVERALL:rankOverall(category,eligible,policy).map(t=>({teamId:t.teamId,rank:t.rank,...(t.tieStart!==undefined?{tieStart:t.tieStart}:{}),eligible:t.complete,unresolved:t.status==='REVIEW_REQUIRED',reason:t.reason})),
  ROBOTICS:rankRobotics(category,eligible.map(t=>t.robotics)).map(t=>({teamId:t.teamId,rank:t.rank,eligible:t.complete,unresolved:t.status==='REVIEW_REQUIRED',reason:t.reason})),
- RESEARCH:rankResearch(eligible.map(t=>t.research)).map(t=>({teamId:t.teamId,rank:t.rank,eligible:t.complete,unresolved:t.rank===null&&t.reason!=='COMPLETION_REQUIRED',reason:t.reason})),
- SOCIAL:rankSocial(eligible.map(t=>t.social),policy).map(t=>({teamId:t.teamId,rank:t.rank,eligible:t.complete,unresolved:t.rank===null,reason:t.reason}))
+ RESEARCH:rankResearch(eligible.map(t=>t.research)).map(t=>({teamId:t.teamId,rank:t.rank,...(t.tieStart!==undefined?{tieStart:t.tieStart}:{}),eligible:t.complete,unresolved:t.rank===null&&t.reason!=='COMPLETION_REQUIRED',reason:t.reason})),
+ SOCIAL:rankSocial(eligible.map(t=>t.social),policy).map(t=>({teamId:t.teamId,rank:t.rank,...(t.tieStart!==undefined?{tieStart:t.tieStart}:{}),eligible:t.complete,unresolved:t.rank===null,reason:t.reason}))
  };
  for(const track of tracks)rows[track].push(...excluded);return rows;
 }

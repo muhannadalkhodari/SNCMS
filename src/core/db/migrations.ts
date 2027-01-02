@@ -911,6 +911,31 @@ export const migrations: readonly Migration[] = [{
  `CREATE TRIGGER product_rule_proposal_immutable BEFORE UPDATE ON product_rule_proposal BEGIN SELECT RAISE(ABORT,'DECISION_IMMUTABLE'); END`
  ],
  down:['DROP TABLE product_event_date_decision','DROP TRIGGER product_rule_proposal_immutable','DROP TRIGGER product_milestone_decision_immutable','DROP TRIGGER product_milestone_no_delete','DROP TRIGGER product_milestone_immutable','DROP TABLE product_rule_proposal','DROP TABLE product_milestone_decision']
+},{
+ version:44,name:'product-committee-final-decisions',
+ up:[
+ `CREATE TABLE product_committee_proposal (
+   id TEXT PRIMARY KEY, season_id TEXT NOT NULL REFERENCES season(id),category_id TEXT NOT NULL,
+   rule_version_id TEXT NOT NULL REFERENCES rule_version(id), kind TEXT NOT NULL CHECK(kind IN('TIES','ALLOCATION')),
+   basis TEXT NOT NULL, payload_json TEXT NOT NULL CHECK(json_valid(payload_json)), decision_ref TEXT NOT NULL,
+   proposer_id TEXT NOT NULL REFERENCES user_account(id), created_at TEXT NOT NULL,
+   FOREIGN KEY(season_id,category_id) REFERENCES category(season_id,id)
+ ) STRICT`,
+ `CREATE TABLE product_committee_approval (
+   proposal_id TEXT PRIMARY KEY REFERENCES product_committee_proposal(id), season_id TEXT NOT NULL REFERENCES season(id), category_id TEXT NOT NULL,
+   rule_version_id TEXT NOT NULL REFERENCES rule_version(id), kind TEXT NOT NULL, basis TEXT NOT NULL,
+   approver_id TEXT NOT NULL REFERENCES user_account(id), approved_at TEXT NOT NULL,
+   UNIQUE(season_id,category_id,rule_version_id,kind,basis)
+ ) STRICT`,
+ `CREATE TRIGGER committee_approval_scope BEFORE INSERT ON product_committee_approval WHEN NOT EXISTS(
+  SELECT 1 FROM product_committee_proposal p WHERE p.id=NEW.proposal_id AND p.season_id=NEW.season_id AND p.category_id=NEW.category_id AND p.rule_version_id=NEW.rule_version_id AND p.kind=NEW.kind AND p.basis=NEW.basis AND p.proposer_id<>NEW.approver_id
+ ) BEGIN SELECT RAISE(ABORT,'COMMITTEE_APPROVAL_SCOPE'); END`,
+ `CREATE TRIGGER committee_proposal_immutable BEFORE UPDATE ON product_committee_proposal BEGIN SELECT RAISE(ABORT,'DECISION_IMMUTABLE'); END`,
+ `CREATE TRIGGER committee_proposal_no_delete BEFORE DELETE ON product_committee_proposal BEGIN SELECT RAISE(ABORT,'DECISION_IMMUTABLE'); END`,
+ `CREATE TRIGGER committee_approval_immutable BEFORE UPDATE ON product_committee_approval BEGIN SELECT RAISE(ABORT,'DECISION_IMMUTABLE'); END`,
+ `CREATE TRIGGER committee_approval_no_delete BEFORE DELETE ON product_committee_approval BEGIN SELECT RAISE(ABORT,'DECISION_IMMUTABLE'); END`
+ ],
+ down:['DROP TRIGGER committee_approval_no_delete','DROP TRIGGER committee_approval_immutable','DROP TRIGGER committee_proposal_no_delete','DROP TRIGGER committee_proposal_immutable','DROP TRIGGER committee_approval_scope','DROP TABLE product_committee_approval','DROP TABLE product_committee_proposal']
 }];
 const ledger = `CREATE TABLE IF NOT EXISTS schema_migration (
   version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, checksum TEXT NOT NULL, applied_at TEXT NOT NULL
